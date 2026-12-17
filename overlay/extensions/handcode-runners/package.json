@@ -1,0 +1,124 @@
+{
+	"name": "handcode-runners",
+	"displayName": "%displayName%",
+	"description": "%description%",
+	"version": "1.0.0",
+	"publisher": "handcode",
+	"license": "MIT",
+	"engines": {
+		"vscode": "^1.150.0"
+	},
+	"categories": [
+		"Programming Languages"
+	],
+	"activationEvents": [
+		"onStartupFinished"
+	],
+	"main": "./dist/extension.js",
+	"capabilities": {
+		"virtualWorkspaces": true,
+		"untrustedWorkspaces": {
+			"supported": true
+		}
+	},
+	"scripts": {
+		"compile": "node --experimental-strip-types esbuild.mts"
+	},
+	"devDependencies": {
+		"@types/node": "24.x",
+		"undici-types": "~7.16.0"
+	},
+	"contributes": {
+		"commands": [
+			{
+				"command": "handcode.run.c",
+				"title": "%command.run.c%",
+				"category": "HandCode"
+			},
+			{
+				"command": "handcode.run.cpp",
+				"title": "%command.run.cpp%",
+				"category": "HandCode"
+			},
+			{
+				"command": "handcode.run.java",
+				"title": "%command.run.java%",
+				"category": "HandCode"
+			},
+			{
+				"command": "handcode.run.python",
+				"title": "%command.run.python%",
+				"category": "HandCode"
+			},
+			{
+				"command": "handcode.run.activeFile",
+				"title": "%command.run.activeFile%",
+				"category": "HandCode",
+				"icon": "$(play)"
+			},
+			{
+				"command": "handcode.showToolchainStatus",
+				"title": "%command.showToolchainStatus%",
+				"category": "HandCode"
+			}
+		],
+		"menus": {
+			"editor/title/run": [
+				{
+					"command": "handcode.run.activeFile",
+					"when": "resourceLangId != ''",
+					"group": "navigation@1"
+				}
+			]
+		},
+		"keybindings": [
+			{
+				"command": "handcode.run.activeFile",
+				"key": "f5",
+				"when": "editorTextFocus"
+			}
+		],
+		"configuration": {
+			"title": "%configuration.title%",
+			"properties": {
+				"handcode.cCompiler": {
+					"type": "string",
+					"default": "",
+					"description": "%configuration.cCompiler%"
+				},
+				"handcode.cppCompiler": {
+					"type": "string",
+					"default": "",
+					"description": "%configuration.cppCompiler%"
+				},
+				"handcode.pythonInterpreter": {
+					"type": "string",
+					"default": "",
+					"description": "%configuration.pythonInterpreter%"
+				},
+				"handcode.javaHome": {
+					"type": "string",
+					"default": "",
+					"description": "%configuration.javaHome%"
+				},
+				"handcode.runTimeoutSeconds": {
+					"type": "number",
+					"default": 30,
+					"minimum": 1,
+					"description": "%configuration.runTimeoutSeconds%"
+				},
+				"handcode.terminal.profile": {
+					"type": "string",
+					"default": "auto",
+					"enum": [
+						"auto",
+						"bash",
+						"powershell",
+						"system"
+					],
+					"description": "%configuration.terminalProfile%"
+				}
+			}
+		}
+	}
+}

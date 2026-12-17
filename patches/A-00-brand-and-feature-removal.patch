@@ -1,0 +1,1666 @@
+diff --git a/build/gulpfile.extensions.ts b/build/gulpfile.extensions.ts
+index edcd14b7..8f73a0e8 100644
+--- a/build/gulpfile.extensions.ts
++++ b/build/gulpfile.extensions.ts
+@@ -55,6 +55,9 @@ const compilations = [
+ 	'extensions/github/tsconfig.json',
+ 	'extensions/github-authentication/tsconfig.json',
+ 	'extensions/grunt/tsconfig.json',
++	'extensions/handcode-runners/tsconfig.json',
++	'extensions/handcode-cph/tsconfig.json',
++	'extensions/handcode-theme/tsconfig.json',
+ 	'extensions/gulp/tsconfig.json',
+ 	'extensions/html-language-features/client/tsconfig.json',
+ 	'extensions/html-language-features/server/tsconfig.json',
+diff --git a/build/gulpfile.reh.ts b/build/gulpfile.reh.ts
+index c86888f8..6064f8df 100644
+--- a/build/gulpfile.reh.ts
++++ b/build/gulpfile.reh.ts
+@@ -447,8 +447,30 @@ function packageTask(type: string, platform: string, arch: string, sourceFolderN
+ 	};
+ }
+ 
++
++function signToolAvailable(): boolean {
++	// HandCode: signtool.exe only ships with the Windows SDK, so the
++	// packaging step has to cope with it being absent.
++	const pathVar = process.env.PATH ?? '';
++	const separator = path.delimiter;
++	for (const dir of pathVar.split(separator)) {
++		if (dir && fs.existsSync(path.join(dir, 'signtool.exe'))) {
++			return true;
++		}
++	}
++	return false;
++}
+ function hasAuthenticodeSignature(filePath: string): Promise<boolean> {
+ 	return new Promise((resolve, reject) => {
++
++		// HandCode: signtool.exe only ships with the Windows SDK. When it
++		// is not installed the binary carries no Authenticode signature to
++		// strip, which is reported as "not signed" instead of failing the
++		// build.
++		if (!signToolAvailable()) {
++			resolve(false);
++			return;
++		}
+ 		const proc = cp.spawn('signtool.exe', ['verify', '/pa', filePath]);
+ 		proc.on('error', reject);
+ 		proc.on('exit', code => resolve(code === 0));
+diff --git a/build/gulpfile.vscode.ts b/build/gulpfile.vscode.ts
+index e4426991..7eda278f 100644
+--- a/build/gulpfile.vscode.ts
++++ b/build/gulpfile.vscode.ts
+@@ -25,7 +25,7 @@ import { getProductionDependencies, toPackagedLayout } from './lib/dependencies.
+ import { config } from './lib/electron.ts';
+ import { createAsar } from './lib/asar.ts';
+ import minimist from 'minimist';
+-import { compileNonNativeExtensionsBuildTask, compileNativeExtensionsBuildTask, compileAllExtensionsBuildTask, compileExtensionMediaBuildTask, cleanExtensionsBuildTask, compileCopilotExtensionBuildTask } from './gulpfile.extensions.ts';
++import { compileNonNativeExtensionsBuildTask, compileNativeExtensionsBuildTask, compileAllExtensionsBuildTask, compileExtensionMediaBuildTask, cleanExtensionsBuildTask } from './gulpfile.extensions.ts'; // HandCode: the Copilot build task is not imported
+ import { checkApiProposalNamesTask, copyCodiconsTask } from './lib/compilation.ts';
+ import { ensureCopilotPlatformPackage, getCopilotExcludeFilter, getCopilotRuntimePrebuildFiles, getCopilotRuntimeVersion, getCopilotTgrepExcludeFilter, getRipgrepExcludeFilter, renderCopilotShimLauncher } from './lib/copilot.ts';
+ import { getLockedVersion } from './lib/pnpmLock.ts';
+@@ -481,8 +481,30 @@ function packageTask(platform: string, arch: string, sourceFolderName: string, d
+ 	return task;
+ }
+ 
++
++function signToolAvailable(): boolean {
++	// HandCode: signtool.exe only ships with the Windows SDK, so the
++	// packaging step has to cope with it being absent.
++	const pathVar = process.env.PATH ?? '';
++	const separator = path.delimiter;
++	for (const dir of pathVar.split(separator)) {
++		if (dir && fs.existsSync(path.join(dir, 'signtool.exe'))) {
++			return true;
++		}
++	}
++	return false;
++}
+ function hasAuthenticodeSignature(filePath: string): Promise<boolean> {
+ 	return new Promise((resolve, reject) => {
++
++		// HandCode: signtool.exe only ships with the Windows SDK. When it
++		// is not installed the binary carries no Authenticode signature to
++		// strip, which is reported as "not signed" instead of failing the
++		// build.
++		if (!signToolAvailable()) {
++			resolve(false);
++			return;
++		}
+ 		const proc = cp.spawn('signtool.exe', ['verify', '/pa', filePath]);
+ 		proc.on('error', reject);
+ 		proc.on('exit', code => resolve(code === 0));
+@@ -584,7 +606,7 @@ BUILD_TARGETS.forEach(buildTarget => {
+ 
+ 	const [vscode, vscodeMin] = ['', 'min'].map(minified => {
+ 		const sourceFolderName = `out-vscode${dashed(minified)}`;
+-		const destinationFolderName = `VSCode${dashed(platform)}${dashed(arch)}`;
++		const destinationFolderName = `${product.applicationName}${dashed(platform)}${dashed(arch)}`;
+ 
+ 		const packageTasks: task.Task[] = [
+ 			compileNativeExtensionsBuildTask,
+@@ -616,7 +638,7 @@ BUILD_TARGETS.forEach(buildTarget => {
+ 			copyCodiconsTask,
+ 			cleanExtensionsBuildTask,
+ 			compileNonNativeExtensionsBuildTask,
+-			compileCopilotExtensionBuildTask,
++                    // HandCode: the Copilot extension is not built.
+ 			compileExtensionMediaBuildTask,
+ 			writeISODate('out-build'),
+ 			esbuildBundleTask,
+diff --git a/build/lib/extensions.ts b/build/lib/extensions.ts
+index 98796806..601f271b 100644
+--- a/build/lib/extensions.ts
++++ b/build/lib/extensions.ts
+@@ -161,6 +161,33 @@ function findPackageFolder(fromFolder: string, packageName: string): string {
+ 	}
+ }
+ 
++/**
++ * The dependencies that are shipped with an extension that is packaged
++ * as it is, instead of being bundled.
++ */
++const packagedDependenciesByExtension: Record<string, string[]> = {
++	// HandCode: the vendored Prettier formatter ships Prettier itself.
++	'handcode-prettier': ['prettier'],
++};
++
++/**
++ * The dependencies that are shipped with an extension that is packaged
++ * as it is, instead of being bundled.
++ */
++const packagedDependenciesByExtension: Record<string, string[]> = {
++	// HandCode: the vendored Prettier formatter ships Prettier itself.
++	'handcode-prettier': ['prettier'],
++};
++
++/**
++ * The dependencies that are shipped with an extension that is packaged
++ * as it is, instead of being bundled.
++ */
++const packagedDependenciesByExtension: Record<string, string[]> = {
++	// HandCode: the vendored Prettier formatter ships Prettier itself.
++	'handcode-prettier': ['prettier'],
++};
++
+ function fromLocalNormal(extensionPath: string): Stream {
+ 	const vsce = require('@vscode/vsce') as typeof import('@vscode/vsce');
+ 	const result = through();
+@@ -169,12 +196,49 @@ function fromLocalNormal(extensionPath: string): Stream {
+ 	// extension's folder, where vsce doesn't look for them.
+ 	const packageJson = JSON.parse(fs.readFileSync(path.join(extensionPath, 'package.json'), 'utf8'));
+ 	const dependencies = [...Object.keys(packageJson.dependencies ?? {}), ...Object.keys(packageJson.optionalDependencies ?? {})];
+-	if (dependencies.length > 0) {
+-		throw new Error(`Extension ${path.basename(extensionPath)} has production dependencies (${dependencies.join(', ')}) but is packaged without bundling, so they would be missing. Bundle it with esbuild.mts (and esbuild.browser.mts for the web), or package its dependencies explicitly (packagedDependenciesByExtension in build/lib/extensions.ts).`);
+-	}
++		// HandCode: the vendored Prettier formatter ships its dependencies
++		// inside its own folder, so they are packaged along with it.
++		const packagedDependencies = packagedDependenciesByExtension[path.basename(extensionPath)] ?? [];
++		const missing = dependencies.filter(dependency => !packagedDependencies.includes(dependency));
++		if (missing.length > 0) {
++			throw new Error(`Extension ${path.basename(extensionPath)} has production dependencies (${missing.join(', ')}) but is packaged without bundling, so they would be missing. Bundle it with esbuild.mts (and esbuild.browser.mts for the web), or package its dependencies explicitly (packagedDependenciesByExtension in build/lib/extensions.ts).`);
++		}
++
++		// HandCode: the vendored Prettier formatter ships its dependencies
++		// inside its own folder, so they are packaged along with it.
++		const packagedDependencies = packagedDependenciesByExtension[path.basename(extensionPath)] ?? [];
++		const missing = dependencies.filter(dependency => !packagedDependencies.includes(dependency));
++		if (missing.length > 0) {
++			throw new Error(`Extension ${path.basename(extensionPath)} has production dependencies (${missing.join(', ')}) but is packaged without bundling, so they would be missing. Bundle it with esbuild.mts (and esbuild.browser.mts for the web), or package its dependencies explicitly (packagedDependenciesByExtension in build/lib/extensions.ts).`);
++		}
++
++		// HandCode: the vendored Prettier formatter ships its dependencies
++		// inside its own folder, so they are packaged along with it.
++		const packagedDependencies = packagedDependenciesByExtension[path.basename(extensionPath)] ?? [];
++		const missing = dependencies.filter(dependency => !packagedDependencies.includes(dependency));
++		if (missing.length > 0) {
++			throw new Error(`Extension ${path.basename(extensionPath)} has production dependencies (${missing.join(', ')}) but is packaged without bundling, so they would be missing. Bundle it with esbuild.mts (and esbuild.browser.mts for the web), or package its dependencies explicitly (packagedDependenciesByExtension in build/lib/extensions.ts).`);
++		}
++
+ 
+ 	vsce.listFiles({ cwd: extensionPath, packageManager: vsce.PackageManager.None })
+-		.then(fileNames => Readable.from(toVinylFiles(extensionPath, fileNames.map(fileName => ({ path: fileName, localPath: path.join(extensionPath, fileName) })))).pipe(result))
++		.then(fileNames => {
++			const entries = new Map<string, IExtensionFile>(fileNames.map(fileName => [fileName, { path: fileName, localPath: path.join(extensionPath, fileName) }]));
++			// HandCode: the vendored Prettier formatter ships its dependencies
++			// inside its own folder, so they are packaged along with it.
++			const isPackaged = createVscodeignoreFilter(extensionPath);
++			for (const dependency of packagedDependencies) {
++				const dependencyFolder = findPackageFolder(extensionPath, dependency);
++				for (const localPath of glob.sync(path.join(dependencyFolder, '**'), { nodir: true, dot: true, ignore: path.join(dependencyFolder, 'node_modules', '**') })) {
++					const filePath = path.join('node_modules', dependency, path.relative(dependencyFolder, localPath));
++					if (!isPackaged(filePath.split(path.sep).join('/'))) {
++						continue;
++					}
++					entries.set(filePath, { path: filePath, localPath });
++				}
++			}
++			return Readable.from(toVinylFiles(extensionPath, [...entries.values()])).pipe(result);
++		})
+ 		.catch(err => result.emit('error', err));
+ 
+ 	return result.pipe(createStatsStream(path.basename(extensionPath)));
+@@ -359,6 +423,7 @@ const nativeExtensions = [
+ ];
+ 
+ const excludedExtensions = [
++        'microsoft-authentication', // HandCode: microsoft-authentication is not packaged
+ 	'copilot',
+ 	'vscode-api-tests',
+ 	'vscode-colorize-tests',
+diff --git a/build/npm/dirs.ts b/build/npm/dirs.ts
+index cb51c6f7..3b28575b 100644
+--- a/build/npm/dirs.ts
++++ b/build/npm/dirs.ts
+@@ -34,6 +34,11 @@ export const workspaceMembers = [
+ 	'extensions/github',
+ 	'extensions/github-authentication',
+ 	'extensions/grunt',
++	'extensions/handcode-runners',
++	'extensions/handcode-cph',
++	'extensions/handcode-theme',
++	'extensions/handcode-cph-marketplace',
++	'extensions/handcode-prettier',
+ 	'extensions/gulp',
+ 	'extensions/html-language-features',
+ 	'extensions/html-language-features/server',
+diff --git a/package.json b/package.json
+index 4e8c571e..96c71f2c 100644
+--- a/package.json
++++ b/package.json
+@@ -11,7 +11,7 @@
+     "buildFromSource": true
+   },
+   "author": {
+-    "name": "Microsoft Corporation"
++    "name": "!!APP_NAME!!"
+   },
+   "license": "MIT",
+   "main": "./out/main.js",
+diff --git a/pnpm-workspace.yaml b/pnpm-workspace.yaml
+index 1d3d13de..9b1886a6 100644
+--- a/pnpm-workspace.yaml
++++ b/pnpm-workspace.yaml
+@@ -18,6 +18,16 @@ packages:
+   - extensions/github
+   - extensions/github-authentication
+   - extensions/grunt
++  # HandCode: the runner extension is a workspace member.
++  - extensions/handcode-runners
++  # HandCode: the CPH extension is a workspace member.
++  - extensions/handcode-cph
++  # HandCode: the theme extension is a workspace member.
++  - extensions/handcode-theme
++  # HandCode: the vendored marketplace CPH extension is a workspace member.
++  - extensions/handcode-cph-marketplace
++  # HandCode: the vendored Prettier formatter is a workspace member.
++  - extensions/handcode-prettier
+   - extensions/gulp
+   - extensions/html-language-features
+   - extensions/html-language-features/server
+@@ -98,6 +108,30 @@ optimisticRepeatInstall: false
+ ignoredOptionalDependencies:
+   - '@parcel/watcher-*'
+ allowBuilds:
++  # HandCode: the install script of lefthook is false.
++  lefthook: false
++  # HandCode: the install script of keytar is false.
++  keytar: false
++  # HandCode: the install script of esbuild is true.
++  esbuild: true
++  # HandCode: the install script of @vscode/vsce-sign is false.
++  '@vscode/vsce-sign': false
++  # HandCode: the install script of lefthook is false.
++  lefthook: false
++  # HandCode: the install script of keytar is false.
++  keytar: false
++  # HandCode: the install script of esbuild is true.
++  esbuild: true
++  # HandCode: the install script of @vscode/vsce-sign is false.
++  '@vscode/vsce-sign': false
++  # HandCode: the install script of lefthook is false.
++  lefthook: false
++  # HandCode: the install script of keytar is false.
++  keytar: false
++  # HandCode: the install script of esbuild is true.
++  esbuild: true
++  # HandCode: the install script of @vscode/vsce-sign is false.
++  '@vscode/vsce-sign': false
+   '@azure/msal-node-extensions@5.3.2': true
+   '@azure/msal-node-runtime@0.20.1': true
+   '@parcel/watcher@2.5.6': true
+diff --git a/product.json b/product.json
+index dfa7a76a..84158f7d 100644
+--- a/product.json
++++ b/product.json
+@@ -1,250 +1,43 @@
+ {
+-	"nameShort": "Code - OSS",
+-	"nameLong": "Code - OSS",
+-	"applicationName": "code-oss",
+-	"dataFolderName": ".vscode-oss",
+-	"sharedDataFolderName": ".vscode-oss-shared",
+-	"win32MutexName": "vscodeoss",
++	"nameShort": "HandCode",
++	"nameLong": "HandCode",
++	"applicationName": "handcode",
++	"dataFolderName": ".handcode",
++	"sharedDataFolderName": ".handcode-shared",
++	"win32MutexName": "handcode",
+ 	"licenseName": "MIT",
+-	"licenseUrl": "https://github.com/microsoft/vscode/blob/main/LICENSE.txt",
+-	"serverLicenseUrl": "https://github.com/microsoft/vscode/blob/main/LICENSE.txt",
++	"licenseUrl": "https://github.com/HandCode/HandCode/blob/main/LICENSE",
++	"serverLicenseUrl": "https://github.com/HandCode/HandCode/blob/main/LICENSE",
+ 	"serverGreeting": [],
+ 	"serverLicense": [],
+ 	"serverLicensePrompt": "",
+-	"serverApplicationName": "code-server-oss",
+-	"serverDataFolderName": ".vscode-server-oss",
+-	"tunnelApplicationName": "code-tunnel-oss",
+-	"win32DirName": "Microsoft Code OSS",
+-	"win32NameVersion": "Microsoft Code OSS",
+-	"win32RegValueName": "CodeOSS",
+-	"win32x64AppId": "{{D77B7E06-80BA-4137-BCF4-654B95CCEBC5}",
+-	"win32arm64AppId": "{{D1ACE434-89C5-48D1-88D3-E2991DF85475}",
+-	"win32x64UserAppId": "{{CC6B787D-37A0-49E8-AE24-8559A032BE0C}",
+-	"win32arm64UserAppId": "{{3AEBF0C8-F733-4AD4-BADE-FDB816D53D7B}",
+-	"win32AppUserModelId": "Microsoft.CodeOSS",
+-	"win32ShellNameShort": "C&ode - OSS",
+-	"win32TunnelServiceMutex": "vscodeoss-tunnelservice",
+-	"win32TunnelMutex": "vscodeoss-tunnel",
+-	"darwinBundleIdentifier": "com.visualstudio.code.oss",
++	"serverApplicationName": "handcode-server",
++	"serverDataFolderName": ".handcode-server",
++	"tunnelApplicationName": "handcode-tunnel",
++	"win32DirName": "HandCode",
++	"win32NameVersion": "HandCode",
++	"win32RegValueName": "HandCode",
++	"win32AppUserModelId": "dev.handcode.editor",
++	"win32ShellNameShort": "HandCode",
++	"win32TunnelServiceMutex": "handcode-tunnelservice",
++	"win32TunnelMutex": "handcode-tunnel",
++	"darwinBundleIdentifier": "dev.handcode.editor",
+ 	"darwinProfileUUID": "47827DD9-4734-49A0-AF80-7E19B11495CC",
+ 	"darwinProfilePayloadUUID": "CF808BE7-53F3-46C6-A7E2-7EDB98A5E959",
+-	"linuxDesktopName": "com.visualstudio.CodeOSS",
+-	"linuxIconName": "code-oss",
++	"linuxDesktopName": "dev.handcode.editor",
++	"linuxIconName": "handcode",
+ 	"licenseFileName": "LICENSE.txt",
+-	"reportIssueUrl": "https://github.com/microsoft/vscode/issues/new",
++	"reportIssueUrl": "https://github.com/HandCode/HandCode/issues/new",
+ 	"nodejsArtifactFeed": "",
+ 	"electronArtifactFeed": "",
+-	"urlProtocol": "code-oss",
+-	"agentsTelemetryAppName": "agents",
+-	"webviewContentExternalBaseUrlTemplate": "https://{{uuid}}.vscode-cdn.net/insider/ef65ac1ba57f57f2a3961bfe94aa20481caca4c6/out/vs/workbench/contrib/webview/browser/pre/",
+-	"builtInExtensions": [
+-		{
+-			"name": "ms-vscode.js-debug-companion",
+-			"version": "1.1.3",
+-			"sha256": "7380a890787452f14b2db7835dfa94de538caf358ebc263f9d46dd68ac52de93",
+-			"repo": "https://github.com/microsoft/vscode-js-debug-companion",
+-			"metadata": {
+-				"id": "99cb0b7f-7354-4278-b8da-6cc79972169d",
+-				"publisherId": {
+-					"publisherId": "5f5636e7-69ed-4afe-b5d6-8d231fb3d3ee",
+-					"publisherName": "ms-vscode",
+-					"displayName": "Microsoft",
+-					"flags": "verified"
+-				},
+-				"publisherDisplayName": "Microsoft"
+-			}
+-		},
+-		{
+-			"name": "ms-vscode.js-debug",
+-			"version": "1.140.1",
+-			"sha256": "7accf7857ea4f4717b6211a2b75f5b434faf477033203a8919b6d26b6abc1897",
+-			"repo": "https://github.com/microsoft/vscode-js-debug",
+-			"metadata": {
+-				"id": "25629058-ddac-4e17-abba-74678e126c5d",
+-				"publisherId": {
+-					"publisherId": "5f5636e7-69ed-4afe-b5d6-8d231fb3d3ee",
+-					"publisherName": "ms-vscode",
+-					"displayName": "Microsoft",
+-					"flags": "verified"
+-				},
+-				"publisherDisplayName": "Microsoft"
+-			}
+-		},
+-		{
+-			"name": "ms-vscode.vscode-js-profile-table",
+-			"version": "1.0.11",
+-			"sha256": "a962a1e6a3baf74c9354b7f47fa96e6d6f0423a63bff55d7f976b6134a748ae9",
+-			"repo": "https://github.com/microsoft/vscode-js-profile-visualizer",
+-			"metadata": {
+-				"id": "7e52b41b-71ad-457b-ab7e-0620f1fc4feb",
+-				"publisherId": {
+-					"publisherId": "5f5636e7-69ed-4afe-b5d6-8d231fb3d3ee",
+-					"publisherName": "ms-vscode",
+-					"displayName": "Microsoft",
+-					"flags": "verified"
+-				},
+-				"publisherDisplayName": "Microsoft"
+-			}
+-		}
+-	],
+-	"defaultChatAgent": {
+-		"extensionId": "GitHub.copilot",
+-		"chatExtensionId": "GitHub.copilot-chat",
+-		"chatExtensionOutputId": "GitHub.copilot-chat.GitHub Copilot Chat.log",
+-		"chatExtensionOutputExtensionStateCommand": "github.copilot.debug.extensionState",
+-		"documentationUrl": "https://aka.ms/github-copilot-overview",
+-		"termsStatementUrl": "https://aka.ms/github-copilot-terms-statement",
+-		"privacyStatementUrl": "https://aka.ms/github-copilot-privacy-statement",
+-		"skusDocumentationUrl": "https://aka.ms/github-copilot-plans",
+-		"optimizeUsageDocumentationUrl": "https://aka.ms/token-usage-tips",
+-		"publicCodeMatchesUrl": "https://aka.ms/github-copilot-match-public-code",
+-		"managePlanUrl": "https://aka.ms/github-copilot-manage-plan",
+-		"upgradePlanUrl": "https://aka.ms/github-copilot-upgrade-plan",
+-		"signUpUrl": "https://aka.ms/github-sign-up",
+-		"provider": {
+-			"default": {
+-				"id": "github",
+-				"name": "GitHub"
+-			},
+-			"enterprise": {
+-				"id": "github-enterprise",
+-				"name": "GHE"
+-			},
+-			"google": {
+-				"id": "google",
+-				"name": "Google"
+-			},
+-			"apple": {
+-				"id": "apple",
+-				"name": "Apple"
+-			},
+-			"microsoft": {
+-				"id": "microsoft",
+-				"name": "Microsoft"
+-			}
+-		},
+-		"providerExtensionId": "vscode.github-authentication",
+-		"providerUriSetting": "github-enterprise.uri",
+-		"providerScopes": [
+-			[
+-				"read:user",
+-				"user:email",
+-				"repo",
+-				"workflow"
+-			],
+-			[
+-				"user:email"
+-			],
+-			[
+-				"read:user"
+-			]
+-		],
+-		"entitlementUrl": "https://api.github.com/copilot_internal/user",
+-		"entitlementSignupLimitedUrl": "https://api.github.com/copilot_internal/subscribe_limited_user",
+-		"chatQuotaExceededContext": "github.copilot.chat.quotaExceeded",
+-		"completionsQuotaExceededContext": "github.copilot.completions.quotaExceeded",
+-		"walkthroughCommand": "github.copilot.open.walkthrough",
+-		"completionsMenuCommand": "github.copilot.toggleStatusMenu",
+-		"chatRefreshTokenCommand": "github.copilot.refreshToken",
+-		"generateCommitMessageCommand": "github.copilot.git.generateCommitMessage",
+-		"resolveMergeConflictsCommand": "github.copilot.git.resolveMergeConflicts",
+-		"completionsAdvancedSetting": "github.copilot.advanced",
+-		"completionsEnablementSetting": "github.copilot.enable",
+-		"nextEditSuggestionsSetting": "github.copilot.nextEditSuggestions.enabled",
+-		"tokenEntitlementUrl": "https://api.github.com/copilot_internal/v2/token",
+-		"mcpRegistryDataUrl": "https://api.github.com/copilot/mcp_registry",
+-		"mcpConnectorsUrl": "https://api.github.com/copilot-connectors/api/v1",
+-		"managedSettingsUrl": "https://api.github.com/copilot_internal/managed_settings"
+-	},
+-	"trustedExtensionAuthAccess": {
+-		"github": [
+-			"GitHub.copilot-chat"
+-		],
+-		"github-enterprise": [
+-			"GitHub.copilot-chat"
+-		],
+-		"microsoft": [
+-			"vscode.github-authentication"
+-		]
+-	},
+-	"onboardingKeymaps": [
+-		{
+-			"id": "vscode",
+-			"label": "VS Code",
+-			"description": "Default keyboard mapping"
+-		},
+-		{
+-			"id": "sublime",
+-			"label": "Sublime Text",
+-			"extensionId": "ms-vscode.sublime-keybindings",
+-			"description": "Keyboard mapping from Sublime Text"
+-		},
+-		{
+-			"id": "intellij",
+-			"label": "IntelliJ / JetBrains",
+-			"extensionId": "k--kato.intellij-idea-keybindings",
+-			"description": "Keyboard mapping from IntelliJ IDEA"
+-		},
+-		{
+-			"id": "vim",
+-			"label": "Vim",
+-			"extensionId": "vscodevim.vim",
+-			"description": "Vim modal editing"
+-		},
+-		{
+-			"id": "eclipse",
+-			"label": "Eclipse",
+-			"extensionId": "alphabotsec.vscode-eclipse-keybindings",
+-			"description": "Keyboard mapping from Eclipse"
+-		},
+-		{
+-			"id": "notepadpp",
+-			"label": "Notepad++",
+-			"extensionId": "ms-vscode.notepadplusplus-keybindings",
+-			"description": "Keyboard mapping from Notepad++"
+-		}
+-	],
+-	"onboardingThemes": [
+-		{
+-			"id": "dark-2026",
+-			"label": "Dark 2026",
+-			"themeId": "Dark 2026",
+-			"type": "dark"
+-		},
+-		{
+-			"id": "hc-dark",
+-			"label": "Dark High Contrast",
+-			"themeId": "Default High Contrast",
+-			"type": "hcDark"
+-		},
+-		{
+-			"id": "solarized-dark",
+-			"label": "Solarized Dark",
+-			"themeId": "Solarized Dark",
+-			"type": "dark"
+-		},
+-		{
+-			"id": "light-2026",
+-			"label": "Light 2026",
+-			"themeId": "Light 2026",
+-			"type": "light"
+-		},
+-		{
+-			"id": "hc-light",
+-			"label": "Light High Contrast",
+-			"themeId": "Default High Contrast Light",
+-			"type": "hcLight"
+-		},
+-		{
+-			"id": "solarized-light",
+-			"label": "Solarized Light",
+-			"themeId": "Solarized Light",
+-			"type": "light"
+-		}
+-	],
+-	"builtInExtensionsEnabledWithAutoUpdates": [
+-		"GitHub.copilot-chat"
+-	],
++	"urlProtocol": "handcode",
++	"webviewContentExternalBaseUrlTemplate": "",
++	"builtInExtensions": [],
++	"builtInExtensionsEnabledWithAutoUpdates": [],
++	"defaultChatAgent": null,
++	"trustedExtensionAuthAccess": {},
++	"onboardingKeymaps": [],
++	"onboardingThemes": [],
+ 	"sessionsWindowAllowedExtensions": [],
+-	"voiceWsUrl": "wss://falcon-caas.mai.microsoft.com/voice-code/api/v1/realtime/voice"
++	"serverApplicationLaunchers": []
+ }
+diff --git a/src/vs/editor/browser/widget/codeEditor/codeEditorWidget.ts b/src/vs/editor/browser/widget/codeEditor/codeEditorWidget.ts
+index d0c53334..8c05035b 100644
+--- a/src/vs/editor/browser/widget/codeEditor/codeEditorWidget.ts
++++ b/src/vs/editor/browser/widget/codeEditor/codeEditorWidget.ts
+@@ -1205,21 +1205,11 @@ export class CodeEditorWidget extends Disposable implements editorBrowser.ICodeE
+ 	}
+ 
+ 	private _paste(source: string | null | undefined, text: string, pasteOnNewLine: boolean, multicursorText: string[] | null, mode: string | null, isBlock: boolean, clipboardEvent?: ClipboardEvent): void {
+-		if (!this._modelData) {
+-			return;
+-		}
+-		const viewModel = this._modelData.viewModel;
+-		const startPosition = viewModel.getSelection().getStartPosition();
+-		viewModel.paste(text, pasteOnNewLine, multicursorText, source, isBlock);
+-		const endPosition = viewModel.getSelection().getStartPosition();
+-		if (source === 'keyboard') {
+-			this._onDidPaste.fire({
+-				clipboardEvent,
+-				range: new Range(startPosition.lineNumber, startPosition.column, endPosition.lineNumber, endPosition.column),
+-				languageId: mode
+-			});
+-		}
+-	}
++                // HandCode: pasting is not allowed. HandCode is a typing
++                // practice environment, so content cannot be copied in.
++                // Typing, auto-indent, auto-closing and undo/redo are not
++                // affected: they never reach this method.
++}
+ 
+ 	private _cut(source: string | null | undefined): void {
+ 		if (!this._modelData) {
+diff --git a/src/vs/editor/contrib/dropOrPasteInto/browser/dropIntoEditorController.ts b/src/vs/editor/contrib/dropOrPasteInto/browser/dropIntoEditorController.ts
+index 2a3cd0be..cfcc3ad8 100644
+--- a/src/vs/editor/contrib/dropOrPasteInto/browser/dropIntoEditorController.ts
++++ b/src/vs/editor/contrib/dropOrPasteInto/browser/dropIntoEditorController.ts
+@@ -1,37 +1,15 @@
+-/*---------------------------------------------------------------------------------------------
++/*------------------------------------------------------------------------------
+  *  Copyright (c) Microsoft Corporation. All rights reserved.
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+- *--------------------------------------------------------------------------------------------*/
++ *------------------------------------------------------------------------------*/
+ 
+ import { IAction } from '../../../../base/common/actions.js';
+-import { coalesce } from '../../../../base/common/arrays.js';
+-import { CancelablePromise, createCancelablePromise, raceCancellation } from '../../../../base/common/async.js';
+-import { CancellationToken } from '../../../../base/common/cancellation.js';
+-import { VSDataTransfer } from '../../../../base/common/dataTransfer.js';
+-import { isCancellationError } from '../../../../base/common/errors.js';
+-import { HierarchicalKind } from '../../../../base/common/hierarchicalKind.js';
+-import { Disposable, DisposableStore } from '../../../../base/common/lifecycle.js';
++import { Disposable } from '../../../../base/common/lifecycle.js';
+ import { localize } from '../../../../nls.js';
+-import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+ import { RawContextKey } from '../../../../platform/contextkey/common/contextkey.js';
+-import { LocalSelectionTransfer } from '../../../../platform/dnd/browser/dnd.js';
+ import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
+-import { toExternalVSDataTransfer } from '../../../browser/dataTransfer.js';
+ import { ICodeEditor } from '../../../browser/editorBrowser.js';
+-import { EditorOption } from '../../../common/config/editorOptions.js';
+-import { IPosition } from '../../../common/core/position.js';
+-import { Range } from '../../../common/core/range.js';
+ import { IEditorContribution } from '../../../common/editorCommon.js';
+-import { DocumentDropEdit, DocumentDropEditProvider } from '../../../common/languages.js';
+-import { ITextModel } from '../../../common/model.js';
+-import { ILanguageFeaturesService } from '../../../common/services/languageFeatures.js';
+-import { DraggedTreeItemsIdentifier } from '../../../common/services/treeViewsDnd.js';
+-import { ITreeViewsDnDService } from '../../../common/services/treeViewsDndService.js';
+-import { CodeEditorStateFlag, EditorStateCancellationTokenSource } from '../../editorState/browser/editorState.js';
+-import { InlineProgressManager } from '../../inlineProgress/browser/inlineProgress.js';
+-import { PreferredDropConfiguration } from './dropIntoEditorContribution.js';
+-import { sortEditsByYieldTo } from './edit.js';
+-import { PostEditWidgetManager } from './postEditWidget.js';
+ 
+ export const dropAsPreferenceConfig = 'editor.dropIntoEditor.preferences';
+ 
+@@ -51,162 +29,30 @@ export class DropIntoEditorController extends Disposable implements IEditorContr
+ 		this._configureDefaultAction = action;
+ 	}
+ 
++	// The drop widget that offered the default action is not created in
++	// HandCode, but the setter is part of the public API and other parts of
++	// the workbench still call it, so the value is kept and read back here.
+ 	private static _configureDefaultAction?: IAction;
+ 
+-	/**
+-	 * Global tracking the current drop operation.
+-	 *
+-	 * TODO: figure out how to make this work with multiple windows
+-	 */
+-	private static _currentDropOperation?: CancelablePromise<void>;
+-
+-	private readonly _dropProgressManager: InlineProgressManager;
+-	private readonly _postDropWidgetManager: PostEditWidgetManager<DocumentDropEdit>;
+-
+-	private readonly treeItemsTransfer = LocalSelectionTransfer.getInstance<DraggedTreeItemsIdentifier>();
++	public static getConfigureDefaultAction(): IAction | undefined {
++		return this._configureDefaultAction;
++	}
+ 
+ 	constructor(
+ 		editor: ICodeEditor,
+ 		@IInstantiationService instantiationService: IInstantiationService,
+-		@IConfigurationService private readonly _configService: IConfigurationService,
+-		@ILanguageFeaturesService private readonly _languageFeaturesService: ILanguageFeaturesService,
+-		@ITreeViewsDnDService private readonly _treeViewsDragAndDropService: ITreeViewsDnDService
+ 	) {
+ 		super();
+ 
+-		this._dropProgressManager = this._register(instantiationService.createInstance(InlineProgressManager, 'dropIntoEditor', editor));
+-		this._postDropWidgetManager = this._register(instantiationService.createInstance(PostEditWidgetManager, 'dropIntoEditor', editor, dropWidgetVisibleCtx,
+-			{ id: changeDropTypeCommandId, label: localize('postDropWidgetTitle', "Show drop options...") },
+-			() => DropIntoEditorController._configureDefaultAction ? [DropIntoEditorController._configureDefaultAction] : []));
+-
+-		this._register(editor.onDropIntoEditor(e => this.onDropIntoEditor(editor, e.position, e.event)));
+-	}
+-
+-	public clearWidgets() {
+-		this._postDropWidgetManager.clear();
+-	}
+-
+-	public changeDropType() {
+-		this._postDropWidgetManager.tryShowSelector();
+-	}
+-
+-	private async onDropIntoEditor(editor: ICodeEditor, position: IPosition, dragEvent: DragEvent) {
+-		if (!dragEvent.dataTransfer || !editor.hasModel()) {
+-			return;
+-		}
+-
+-		DropIntoEditorController._currentDropOperation?.cancel();
+-
+-		editor.focus();
+-		editor.setPosition(position);
+-
+-		const p = createCancelablePromise(async (token) => {
+-			const disposables = new DisposableStore();
+-
+-			const tokenSource = disposables.add(new EditorStateCancellationTokenSource(editor, CodeEditorStateFlag.Value, undefined, token));
+-			try {
+-				const ourDataTransfer = await this.extractDataTransferData(dragEvent);
+-				if (ourDataTransfer.size === 0 || tokenSource.token.isCancellationRequested) {
+-					return;
+-				}
+-
+-				const model = editor.getModel();
+-				if (!model) {
+-					return;
+-				}
+-
+-				const providers = this._languageFeaturesService.documentDropEditProvider
+-					.ordered(model)
+-					.filter(provider => {
+-						if (!provider.dropMimeTypes) {
+-							// Keep all providers that don't specify mime types
+-							return true;
+-						}
+-						return provider.dropMimeTypes.some(mime => ourDataTransfer.matches(mime));
+-					});
+-
+-				const editSession = disposables.add(await this.getDropEdits(providers, model, position, ourDataTransfer, tokenSource.token));
+-				if (tokenSource.token.isCancellationRequested) {
+-					return;
+-				}
+-
+-				if (editSession.edits.length) {
+-					const activeEditIndex = this.getInitialActiveEditIndex(model, editSession.edits);
+-					const canShowWidget = editor.getOption(EditorOption.dropIntoEditor).showDropSelector === 'afterDrop';
+-					// Pass in the parent token here as it tracks cancelling the entire drop operation
+-					await this._postDropWidgetManager.applyEditAndShowIfNeeded([Range.fromPositions(position)], { activeEditIndex, allEdits: editSession.edits }, canShowWidget, async edit => edit, token);
+-				}
+-			} finally {
+-				disposables.dispose();
+-				if (DropIntoEditorController._currentDropOperation === p) {
+-					DropIntoEditorController._currentDropOperation = undefined;
+-				}
+-			}
+-		});
+-
+-		this._dropProgressManager.showWhile(position, localize('dropIntoEditorProgress', "Running drop handlers. Click to cancel"), p, { cancel: () => p.cancel() });
+-		DropIntoEditorController._currentDropOperation = p;
+-	}
+-
+-	private async getDropEdits(providers: readonly DocumentDropEditProvider[], model: ITextModel, position: IPosition, dataTransfer: VSDataTransfer, token: CancellationToken) {
+-		const disposables = new DisposableStore();
+-
+-		const results = await raceCancellation(Promise.all(providers.map(async provider => {
+-			try {
+-				const edits = await provider.provideDocumentDropEdits(model, position, dataTransfer, token);
+-				if (edits) {
+-					disposables.add(edits);
+-				}
+-				return edits?.edits.map(edit => ({ ...edit, providerId: provider.id }));
+-			} catch (err) {
+-				if (!isCancellationError(err)) {
+-					console.error(err);
+-				}
+-				console.error(err);
+-			}
+-			return undefined;
+-		})), token);
+-
+-		const edits = coalesce(results ?? []).flat();
+-		return {
+-			edits: sortEditsByYieldTo(edits),
+-			dispose: () => disposables.dispose()
+-		};
+-	}
+-
+-	private getInitialActiveEditIndex(model: ITextModel, edits: ReadonlyArray<DocumentDropEdit>): number {
+-		const preferredProviders = this._configService.getValue<PreferredDropConfiguration[]>(dropAsPreferenceConfig, { resource: model.uri });
+-		for (const config of Array.isArray(preferredProviders) ? preferredProviders : []) {
+-			const desiredKind = new HierarchicalKind(config);
+-			const editIndex = edits.findIndex(edit => edit.kind && desiredKind.contains(edit.kind));
+-			if (editIndex >= 0) {
+-				return editIndex;
+-			}
+-		}
+-		return 0;
++		this._register(editor.onDropIntoEditor(() => {
++			// HandCode: dropping content into the editor is not allowed.
++			// HandCode is a typing practice environment, so content cannot be
++			// dragged in. Typing, auto-indent, auto-closing and undo/redo are
++			// not affected: they never reach this handler.
++		}));
+ 	}
+ 
+-	private async extractDataTransferData(dragEvent: DragEvent): Promise<VSDataTransfer> {
+-		if (!dragEvent.dataTransfer) {
+-			return new VSDataTransfer();
+-		}
++	public clearWidgets() { }
+ 
+-		const dataTransfer = toExternalVSDataTransfer(dragEvent.dataTransfer);
+-
+-		if (this.treeItemsTransfer.hasData(DraggedTreeItemsIdentifier.prototype)) {
+-			const data = this.treeItemsTransfer.getData(DraggedTreeItemsIdentifier.prototype);
+-			if (Array.isArray(data)) {
+-				for (const id of data) {
+-					const treeDataTransfer = await this._treeViewsDragAndDropService.removeDragOperationTransfer(id.identifier);
+-					if (treeDataTransfer) {
+-						for (const [type, value] of treeDataTransfer) {
+-							dataTransfer.replace(type, value);
+-						}
+-					}
+-				}
+-			}
+-		}
+-
+-		return dataTransfer;
+-	}
++	public changeDropType() { }
+ }
+diff --git a/src/vs/platform/dialogs/electron-browser/dialog.ts b/src/vs/platform/dialogs/electron-browser/dialog.ts
+index c53a0e6e..27dd8a2e 100644
+--- a/src/vs/platform/dialogs/electron-browser/dialog.ts
++++ b/src/vs/platform/dialogs/electron-browser/dialog.ts
+@@ -10,9 +10,6 @@ import { IOSProperties } from '../../native/common/native.js';
+ import { IProductService } from '../../product/common/productService.js';
+ import { process } from '../../../base/parts/sandbox/electron-browser/globals.js';
+ 
+-function formatCopilotVersion(version: string | undefined): string {
+-	return version?.replace(/^(?<core>\d+\.\d+\.\d+)-(?:canary|unstable)(?=[.+-]|$)/, '$<core>').replace(/\.unsigned$/, '') || 'Unknown';
+-}
+ 
+ export function createNativeAboutDialogDetails(productService: IProductService, osProps: IOSProperties): { title: string; details: string; detailsToCopy: string } {
+ 	let version = productService.version;
+@@ -22,12 +19,10 @@ export function createNativeAboutDialogDetails(productService: IProductService,
+ 		version = `${version} (Universal)`;
+ 	}
+ 
+-	const copilotRuntimeVersion = formatCopilotVersion(productService.copilotVersions?.runtime);
+-	const copilotSdkVersion = formatCopilotVersion(productService.copilotVersions?.sdk);
+ 
+ 	const getDetails = (useAgo: boolean): string => {
+-		return localize({ key: 'aboutDetail', comment: ['Electron, Chromium, Node.js, V8 and Copilot are product names that need no translation'] },
+-			"Version: {0}\nCommit: {1}\nDate: {2}\nElectron: {3}\nElectronBuildId: {4}\nChromium: {5}\nNode.js: {6}\nV8: {7}\n@github/copilot: {8}\n@microsoft/copilot-sdk: {9}\nOS: {10}",
++		return localize({ key: 'aboutDetail', comment: ['Electron, Chromium, Node.js and V8 are product names that need no translation'] },
++			"Version: {0}\nCommit: {1}\nDate: {2}\nElectron: {3}\nElectronBuildId: {4}\nChromium: {5}\nNode.js: {6}\nV8: {7}\nOS: {8}\n\nBuilt on Code - OSS (MIT).\nhttps://github.com/microsoft/vscode",
+ 			version,
+ 			productService.commit || 'Unknown',
+ 			productService.date ? `${productService.date}${useAgo ? ' (' + fromNow(new Date(productService.date), true) + ')' : ''}` : 'Unknown',
+@@ -36,8 +31,6 @@ export function createNativeAboutDialogDetails(productService: IProductService,
+ 			process.versions['chrome'],
+ 			process.versions['node'],
+ 			process.versions['v8'],
+-			copilotRuntimeVersion,
+-			copilotSdkVersion,
+ 			`${osProps.type} ${osProps.arch} ${osProps.release}${isLinuxSnap ? ' snap' : ''}`
+ 		);
+ 	};
+diff --git a/src/vs/platform/extensionManagement/common/abstractExtensionManagementService.ts b/src/vs/platform/extensionManagement/common/abstractExtensionManagementService.ts
+index 833dd7b4..5f4ef9b8 100644
+--- a/src/vs/platform/extensionManagement/common/abstractExtensionManagementService.ts
++++ b/src/vs/platform/extensionManagement/common/abstractExtensionManagementService.ts
+@@ -998,7 +998,7 @@ export abstract class AbstractExtensionManagementService extends CommontExtensio
+ 		if (checked.indexOf(extension) !== -1) {
+ 			return [];
+ 		}
+-		if (areSameExtensions(extension.identifier, { id: this.productService.defaultChatAgent.extensionId })) {
++		if (this.productService.defaultChatAgent && areSameExtensions(extension.identifier, { id: this.productService.defaultChatAgent.extensionId })) {
+ 			return [];
+ 		}
+ 		checked.push(extension);
+diff --git a/src/vs/platform/extensionManagement/common/extensionGalleryService.ts b/src/vs/platform/extensionManagement/common/extensionGalleryService.ts
+index fa0fc005..f217f081 100644
+--- a/src/vs/platform/extensionManagement/common/extensionGalleryService.ts
++++ b/src/vs/platform/extensionManagement/common/extensionGalleryService.ts
+@@ -1260,7 +1260,7 @@ export abstract class AbstractExtensionGalleryService implements IExtensionGalle
+ 			for (let index = 0; index < extensions.length; index++) {
+ 				const extension = extensions[index];
+ 				setTelemetry(extension, ((query.pageNumber - 1) * query.pageSize) + index, options.source);
+-				if (areSameExtensions(extension.identifier, { id: this.productService.defaultChatAgent.extensionId, })) {
++				if (this.productService.defaultChatAgent && areSameExtensions(extension.identifier, { id: this.productService.defaultChatAgent.extensionId, })) {
+ 					defaultChatAgentExtension = extension;
+ 				} else {
+ 					result.push(extension);
+@@ -2084,6 +2084,22 @@ export abstract class AbstractExtensionGalleryService implements IExtensionGalle
+ 			}
+ 		}
+ 
++
++		// HandCode: the Copilot Chat deprecation entry needs a default chat
++		// agent, which HandCode does not have. The access upstream was not
++		// optional, so the workbench threw while it created its services and
++		// the window stayed blank.
++		if (!this.productService.defaultChatAgent) {
++			return { malicious, deprecated, search, autoUpdate };
++		}
++
++		// HandCode: the Copilot Chat deprecation entry needs a default chat
++		// agent, which HandCode does not have. The access upstream was not
++		// optional, so the workbench threw while it created its services and
++		// the window stayed blank.
++		if (!this.productService.defaultChatAgent) {
++			return { malicious, deprecated, search, autoUpdate };
++		}
+ 		deprecated[this.productService.defaultChatAgent.extensionId.toLowerCase()] = {
+ 			disallowInstall: true,
+ 			extension: {
+diff --git a/src/vs/platform/extensionManagement/common/extensionManagement.ts b/src/vs/platform/extensionManagement/common/extensionManagement.ts
+index 7c466c16..c23d4b4e 100644
+--- a/src/vs/platform/extensionManagement/common/extensionManagement.ts
++++ b/src/vs/platform/extensionManagement/common/extensionManagement.ts
+@@ -430,7 +430,7 @@ export interface IExtensionGalleryCapabilities {
+ export const IExtensionGalleryService = createDecorator<IExtensionGalleryService>('extensionGalleryService');
+ 
+ /**
+- * Service to interact with the Visual Studio Code Marketplace to get extensions.
++ * Service to interact with the !!APP_NAME!! extension gallery to get extensions.
+  * @throws Error if the Marketplace is not enabled or not reachable.
+  */
+ export interface IExtensionGalleryService {
+diff --git a/src/vs/server/node/server.cli.ts b/src/vs/server/node/server.cli.ts
+index 040656c0..4765d022 100644
+--- a/src/vs/server/node/server.cli.ts
++++ b/src/vs/server/node/server.cli.ts
+@@ -92,7 +92,7 @@ const cliStdInFilePath = process.env['VSCODE_STDIN_FILE_PATH'] as string;
+ 
+ export async function main(desc: ProductDescription, args: string[]): Promise<void> {
+ 	if (!cliPipe && !cliCommand) {
+-		console.log('Command is only available in WSL or inside a Visual Studio Code terminal.');
++		console.log('Command is only available in WSL or inside a !!APP_NAME!! terminal.');
+ 		return;
+ 	}
+ 
+diff --git a/src/vs/workbench/browser/parts/dialogs/dialog.ts b/src/vs/workbench/browser/parts/dialogs/dialog.ts
+index d45f6d77..8f6e31b0 100644
+--- a/src/vs/workbench/browser/parts/dialogs/dialog.ts
++++ b/src/vs/workbench/browser/parts/dialogs/dialog.ts
+@@ -55,7 +55,7 @@ export function createWorkbenchDialogOptions(
+ export function createBrowserAboutDialogDetails(productService: IProductService): { title: string; details: string; detailsToCopy: string } {
+ 	const detailString = (useAgo: boolean): string => {
+ 		return localize('aboutDetail',
+-			"Version: {0}\nCommit: {1}\nDate: {2}\nBrowser: {3}",
++			"Version: {0}\nCommit: {1}\nDate: {2}\nBrowser: {3}\n\nBuilt on Code - OSS (MIT).\nhttps://github.com/microsoft/vscode",
+ 			productService.version || 'Unknown',
+ 			productService.commit || 'Unknown',
+ 			productService.date ? `${productService.date}${useAgo ? ' (' + fromNow(new Date(productService.date), true) + ')' : ''}` : 'Unknown',
+diff --git a/src/vs/workbench/browser/parts/editor/editorGroupWatermark.ts b/src/vs/workbench/browser/parts/editor/editorGroupWatermark.ts
+index bdb7ef57..d6c553b2 100644
+--- a/src/vs/workbench/browser/parts/editor/editorGroupWatermark.ts
++++ b/src/vs/workbench/browser/parts/editor/editorGroupWatermark.ts
+@@ -41,13 +41,7 @@ interface WatermarkEntry {
+ 	};
+ }
+ 
+-const showChatContextKey = ContextKeyExpr.and(ContextKeyExpr.equals('chatSetupHidden', false), ContextKeyExpr.equals('chatSetupDisabledInWorkspace', false));
+-
+-const openChat: WatermarkEntry = {
+-	text: localize('watermark.openChat', "Open Chat"), id: 'workbench.action.chat.open',
+-	icon: registerIcon('watermark-chat', Codicon.chatSparkle, localize('watermark.chatIcon', "Icon for opening chat in the editor watermark.")),
+-	when: { native: showChatContextKey, web: showChatContextKey }
+-};
++// HandCode: there is no chat, so the watermark does not offer it.
+ const showCommands: WatermarkEntry = {
+ 	text: localize('watermark.showCommands', "Show All Commands"), id: 'workbench.action.showCommands',
+ 	icon: registerIcon('watermark-commands', Codicon.listSelection, localize('watermark.commandsIcon', "Icon for showing all commands in the editor watermark."))
+@@ -96,7 +90,7 @@ const openSettings: WatermarkEntry = {
+ };
+ 
+ const baseEntries: WatermarkEntry[] = [
+-	openChat,
++
+ 	showCommands,
+ ];
+ 
+diff --git a/src/vs/workbench/contrib/chat/browser/chatParticipant.contribution.ts b/src/vs/workbench/contrib/chat/browser/chatParticipant.contribution.ts
+index 51b9d6b7..837d50f1 100644
+--- a/src/vs/workbench/contrib/chat/browser/chatParticipant.contribution.ts
++++ b/src/vs/workbench/contrib/chat/browser/chatParticipant.contribution.ts
+@@ -20,7 +20,7 @@ import { Registry } from '../../../../platform/registry/common/platform.js';
+ import { registerIcon } from '../../../../platform/theme/common/iconRegistry.js';
+ import { ViewPaneContainer } from '../../../browser/parts/views/viewPaneContainer.js';
+ import { IWorkbenchContribution } from '../../../common/contributions.js';
+-import { IViewContainersRegistry, IViewDescriptor, IViewsRegistry, ViewContainer, ViewContainerLocation, Extensions as ViewExtensions } from '../../../common/views.js';
++import { IViewDescriptor, IViewsRegistry, ViewContainer, Extensions as ViewExtensions } from '../../../common/views.js';
+ import { Extensions, IExtensionFeaturesRegistry, IExtensionFeatureTableRenderer, IRenderedData, IRowData, ITableData } from '../../../services/extensionManagement/common/extensionFeatures.js';
+ import { isProposedApiEnabled } from '../../../services/extensions/common/extensions.js';
+ import * as extensionsRegistry from '../../../services/extensions/common/extensionsRegistry.js';
+@@ -39,7 +39,9 @@ import { MANAGED_SETTINGS_UPDATE_VIEW_ID, ManagedSettingsUpdateRequiredContext }
+ 
+ const chatViewIcon = registerIcon('chat-view-icon', Codicon.chatSparkle, localize('chatViewIcon', 'View icon of the chat view.'));
+ 
+-const chatViewContainer: ViewContainer = Registry.as<IViewContainersRegistry>(ViewExtensions.ViewContainersRegistry).registerViewContainer({
++/* HandCode: the chat view container is not registered, so there is no
++   Chat button, no agent picker and no chat panel. */
++const chatViewContainer: ViewContainer = {
+ 	id: ChatViewContainerId,
+ 	title: localize2('chat.viewContainer.label', "Chat"),
+ 	icon: chatViewIcon,
+@@ -47,7 +49,7 @@ const chatViewContainer: ViewContainer = Registry.as<IViewContainersRegistry>(Vi
+ 	storageId: ChatViewContainerId,
+ 	hideIfEmpty: true,
+ 	order: 1,
+-}, ViewContainerLocation.AuxiliaryBar, { isDefault: true, doNotRegisterOpenCommand: true });
++} as ViewContainer;
+ 
+ const chatViewDescriptor: IViewDescriptor = {
+ 	id: ChatViewId,
+diff --git a/src/vs/workbench/contrib/chat/electron-browser/agentSessions/agentSessionsActions.ts b/src/vs/workbench/contrib/chat/electron-browser/agentSessions/agentSessionsActions.ts
+index 6b97d7a6..e1bdb765 100644
+--- a/src/vs/workbench/contrib/chat/electron-browser/agentSessions/agentSessionsActions.ts
++++ b/src/vs/workbench/contrib/chat/electron-browser/agentSessions/agentSessionsActions.ts
+@@ -252,14 +252,8 @@ export class OpenWorkspaceInAgentsWindowTitleBarAction extends Action2 {
+ 			title: OPEN_WORKSPACE_IN_AGENTS_WINDOW_TITLE,
+ 			precondition: OPEN_AGENTS_WINDOW_PRECONDITION,
+ 			f1: false,
+-			menu: {
+-				id: MenuId.TitleBarAdjacentCenter,
+-				order: -1000,
+-				when: ContextKeyExpr.and(
+-					OPEN_AGENTS_WINDOW_PRECONDITION,
+-					ContextKeyExpr.notEquals(`config.${ChatConfiguration.TitleBarOpenInAgentsWindowEnabled}`, false),
+-				),
+-			},
++					// HandCode: there are no agents, so the title bar does not
++					// offer an "Open in Agents" button.
+ 		});
+ 	}
+ 
+diff --git a/src/vs/workbench/contrib/chat/electron-browser/chat.contribution.ts b/src/vs/workbench/contrib/chat/electron-browser/chat.contribution.ts
+index 449a11d3..1dc106fe 100644
+--- a/src/vs/workbench/contrib/chat/electron-browser/chat.contribution.ts
++++ b/src/vs/workbench/contrib/chat/electron-browser/chat.contribution.ts
+@@ -59,7 +59,7 @@ import { registerExportAgentTracesDbAction } from './actions/exportAgentTracesDb
+ import { registerInstallDictationModelAction } from './actions/installDictationModelAction.js';
+ import { confirmSessionShutdown, getChatUnattendedRestartBlocker, getEffectiveSessionShutdownReason, hasChatWorkThatStops, type IChatShutdownWork, shouldWarnForChatShutdown, willLocalAgentHostResumeWorkingChats } from './chatLifecycle.js';
+ import { HoldToVoiceChatInChatViewAction, InlineVoiceChatAction, KeywordActivationContribution, QuickVoiceChatAction, ReadChatResponseAloud, StartVoiceChatAction, StopListeningAction, StopListeningAndSubmitAction, StopReadAloud, StopReadChatItemAloud, VoiceChatInChatViewAction } from './actions/voiceChatActions.js';
+-import { AgentsLauncherAction, OpenWorkspaceInAgentsWindowAction, OpenWorkspaceInAgentsContribution, OpenAgentsWindowAction, OpenChatSessionInAgentsWindowAction, CopilotHarnessIntroductionContribution, ToggleOpenInAgentsWindowTitleBarAction, OpenWorkspaceInAgentsWindowChatTitleAction, OpenWorkspaceInAgentsWindowTitleBarAction, ResetCopilotHarnessIntroductionAction } from './agentSessions/agentSessionsActions.js';
++import { AgentsLauncherAction, OpenWorkspaceInAgentsWindowAction, OpenAgentsWindowAction, OpenChatSessionInAgentsWindowAction, CopilotHarnessIntroductionContribution, ToggleOpenInAgentsWindowTitleBarAction, OpenWorkspaceInAgentsWindowChatTitleAction, OpenWorkspaceInAgentsWindowTitleBarAction, ResetCopilotHarnessIntroductionAction } from './agentSessions/agentSessionsActions.js';
+ import { AgentsWindowInvitationContribution } from './agentSessions/agentsWindowInvitation.js';
+ import { AgentHostEditorActivity, IAgentHostEditorActivityService } from './agentSessions/agentHostEditorActivity.js';
+ import { NativeBuiltinToolsContribution } from './builtInTools/tools.js';
+@@ -279,7 +279,9 @@ registerWorkbenchContribution2(ChatSuspendThrottlingHandler.ID, ChatSuspendThrot
+ registerWorkbenchContribution2(ChatLifecycleHandler.ID, ChatLifecycleHandler, WorkbenchPhase.AfterRestored);
+ // Registers the model routers in the user's folders with remote agent hosts. Only in the desktop app, where the user's home is a folder of this machine.
+ registerWorkbenchContribution2(AgentHostModelRouterRegistrar.ID, AgentHostModelRouterRegistrar, WorkbenchPhase.AfterRestored);
+-registerWorkbenchContribution2(OpenWorkspaceInAgentsContribution.ID, OpenWorkspaceInAgentsContribution, WorkbenchPhase.BlockRestore);
++// HandCode: there are no agents, so the "Open in Agents" title bar
++// button is not rendered.
++// registerWorkbenchContribution2(OpenWorkspaceInAgentsContribution.ID, OpenWorkspaceInAgentsContribution, WorkbenchPhase.BlockRestore);
+ registerWorkbenchContribution2(AgentsWindowInvitationContribution.ID, AgentsWindowInvitationContribution, WorkbenchPhase.BlockRestore);
+ registerWorkbenchContribution2(CopilotHarnessIntroductionContribution.ID, CopilotHarnessIntroductionContribution, WorkbenchPhase.Eventually);
+ 
+diff --git a/src/vs/workbench/contrib/extensions/browser/extensions.contribution.ts b/src/vs/workbench/contrib/extensions/browser/extensions.contribution.ts
+index 318a83fa..94066910 100644
+--- a/src/vs/workbench/contrib/extensions/browser/extensions.contribution.ts
++++ b/src/vs/workbench/contrib/extensions/browser/extensions.contribution.ts
+@@ -68,7 +68,6 @@ import { AutoRestartConfigurationKey, AutoUpdateConfigurationKey, CONTEXT_EXTENS
+ import { ExtensionsConfigurationSchema, ExtensionsConfigurationSchemaId } from '../common/extensionsFileTemplate.js';
+ import { ExtensionsInput } from '../common/extensionsInput.js';
+ import { KeymapExtensions } from '../common/extensionsUtils.js';
+-import { SearchExtensionsTool, SearchExtensionsToolData } from '../common/searchExtensionsTool.js';
+ import { ExtensionEditor } from './extensionEditor.js';
+ import { ExtensionEnablementWorkspaceTrustTransitionParticipant } from './extensionEnablementWorkspaceTrustTransitionParticipant.js';
+ import { ExtensionRecommendationNotificationService } from './extensionRecommendationNotificationService.js';
+@@ -311,7 +310,7 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration)
+ 			[VerifyExtensionSignatureConfigKey]: {
+ 				type: 'boolean',
+ 				description: localize('extensions.verifySignature', "When enabled, extensions are verified to be signed before getting installed."),
+-				default: true,
++				default: false,
+ 				scope: ConfigurationScope.APPLICATION,
+ 				included: isNative
+ 			},
+@@ -933,8 +932,8 @@ class ExtensionsContributions extends Disposable implements IWorkbenchContributi
+ 				if (requireReload) {
+ 					notificationService.prompt(
+ 						Severity.Info,
+-						vsixs.length > 1 ? localize('InstallVSIXs.successReload', "Completed installing extensions. Please reload Visual Studio Code to enable them.")
+-							: localize('InstallVSIXAction.successReload', "Completed installing extension. Please reload Visual Studio Code to enable it."),
++						vsixs.length > 1 ? localize('InstallVSIXs.successReload', "Completed installing extensions. Please reload !!APP_NAME!! to enable them.")
++							: localize('InstallVSIXAction.successReload', "Completed installing extension. Please reload !!APP_NAME!! to enable it."),
+ 						[{
+ 							label: localize('InstallVSIXAction.reloadNow', "Reload Now"),
+ 							run: () => hostService.reload()
+@@ -2017,9 +2016,8 @@ class ExtensionToolsContribution extends Disposable implements IWorkbenchContrib
+ 		@IInstantiationService instantiationService: IInstantiationService,
+ 	) {
+ 		super();
+-		const searchExtensionsTool = instantiationService.createInstance(SearchExtensionsTool);
+-		this._register(toolsService.registerTool(SearchExtensionsToolData, searchExtensionsTool));
+-		this._register(toolsService.vscodeToolSet.addTool(SearchExtensionsToolData));
++		// HandCode: the marketplace language-model tool is not registered,
++		// so no AI model can search for extensions.
+ 	}
+ }
+ 
+diff --git a/src/vs/workbench/contrib/extensions/browser/extensionsActions.ts b/src/vs/workbench/contrib/extensions/browser/extensionsActions.ts
+index 9f1984fa..ae765ac6 100644
+--- a/src/vs/workbench/contrib/extensions/browser/extensionsActions.ts
++++ b/src/vs/workbench/contrib/extensions/browser/extensionsActions.ts
+@@ -994,7 +994,7 @@ export class UninstallAction extends ExtensionAction {
+ 
+ 		try {
+ 			await this.extensionsWorkbenchService.uninstall(this.extension);
+-			alert(localize('uninstallExtensionComplete', "Please reload Visual Studio Code to complete the uninstallation of the extension {0}.", this.extension.displayName));
++			alert(localize('uninstallExtensionComplete', "Please reload !!APP_NAME!! to complete the uninstallation of the extension {0}.", this.extension.displayName));
+ 		} catch (error) {
+ 			if (!isCancellationError(error)) {
+ 				this.dialogService.error(getErrorMessage(error));
+diff --git a/src/vs/workbench/contrib/extensions/browser/extensionsViewlet.ts b/src/vs/workbench/contrib/extensions/browser/extensionsViewlet.ts
+index 721cd526..61bd4890 100644
+--- a/src/vs/workbench/contrib/extensions/browser/extensionsViewlet.ts
++++ b/src/vs/workbench/contrib/extensions/browser/extensionsViewlet.ts
+@@ -639,7 +639,7 @@ export class ExtensionsViewPaneContainer extends ViewPaneContainer<IExtensionsVi
+ 		hide(overlay);
+ 
+ 		this.header = append(this.root, $('.header'));
+-		const placeholder = localize('searchExtensions', "Search Extensions in Marketplace");
++		const placeholder = localize('searchExtensions', "Search Installed Extensions");
+ 
+ 		const searchValue = this.searchViewletState['query.value'] ? this.searchViewletState['query.value'] : '';
+ 
+diff --git a/src/vs/workbench/contrib/extensions/browser/extensionsWorkbenchService.ts b/src/vs/workbench/contrib/extensions/browser/extensionsWorkbenchService.ts
+index 66d1af1f..7eb799b4 100644
+--- a/src/vs/workbench/contrib/extensions/browser/extensionsWorkbenchService.ts
++++ b/src/vs/workbench/contrib/extensions/browser/extensionsWorkbenchService.ts
+@@ -558,7 +558,7 @@ export class Extension implements IExtension {
+ 
+ 		if (this.type === ExtensionType.System) {
+ 			return Promise.resolve(`# ${this.displayName || this.name}
+-**Notice:** This extension is bundled with Visual Studio Code. It can be disabled but not uninstalled.
++**Notice:** This extension is bundled with !!APP_NAME!!. It can be disabled but not uninstalled.
+ ## Features
+ ${this.description}
+ `);
+@@ -3051,7 +3051,7 @@ export class ExtensionsWorkbenchService extends Disposable implements IExtension
+ 		}
+ 
+ 		const extensionsToUninstall: UninstallExtensionInfo[] = [{ extension: extension.local }];
+-		if (!areSameExtensions(extension.identifier, { id: this.productService.defaultChatAgent.extensionId })) {
++		if (!this.productService.defaultChatAgent || !areSameExtensions(extension.identifier, { id: this.productService.defaultChatAgent.extensionId })) {
+ 			for (const packExtension of this.getAllPackedExtensions(extension, this.local)) {
+ 				if (packExtension.local && !extensionsToUninstall.some(e => areSameExtensions(e.extension.identifier, packExtension.identifier))) {
+ 					extensionsToUninstall.push({ extension: packExtension.local });
+diff --git a/src/vs/workbench/contrib/extensions/common/extensionQuery.ts b/src/vs/workbench/contrib/extensions/common/extensionQuery.ts
+index a63b6fcb..3e0ae8e0 100644
+--- a/src/vs/workbench/contrib/extensions/common/extensionQuery.ts
++++ b/src/vs/workbench/contrib/extensions/common/extensionQuery.ts
+@@ -22,7 +22,9 @@ export class Query {
+ 			commands.push('featured');
+ 		}
+ 
+-		commands.push(...['mcp', 'agentPlugins', 'popular', 'recommended', 'recentlyPublished', 'workspaceUnsupported', 'deprecated', 'sort']);
++		commands.push(...['mcp', 'agentPlugins', 'workspaceUnsupported', 'deprecated', 'sort']);
++			// HandCode: there is no gallery, so the filters that only the
++			// gallery understands are not offered.
+ 		const isCategoriesEnabled = galleryManifest?.capabilities.extensionQuery?.filtering?.some(c => c.name === FilterType.Category);
+ 		if (isCategoriesEnabled) {
+ 			commands.push('category');
+diff --git a/src/vs/workbench/contrib/issue/browser/baseIssueReporterService.ts b/src/vs/workbench/contrib/issue/browser/baseIssueReporterService.ts
+index aa024e29..7580f964 100644
+--- a/src/vs/workbench/contrib/issue/browser/baseIssueReporterService.ts
++++ b/src/vs/workbench/contrib/issue/browser/baseIssueReporterService.ts
+@@ -1086,7 +1086,7 @@ export class BaseIssueReporterService extends Disposable {
+ 
+ 		sourceSelect.innerText = '';
+ 		sourceSelect.append(this.makeOption('', localize('selectSource', "Select source"), true));
+-		sourceSelect.append(this.makeOption(IssueSource.VSCode, localize('vscode', "Visual Studio Code"), false));
++		sourceSelect.append(this.makeOption(IssueSource.VSCode, localize('vscode', "!!APP_NAME!!"), false));
+ 		sourceSelect.append(this.makeOption(IssueSource.Extension, localize('extension', "A VS Code extension"), false));
+ 		if (this.product.reportMarketplaceIssueUrl) {
+ 			sourceSelect.append(this.makeOption(IssueSource.Marketplace, localize('marketplace', "Extensions Marketplace"), false));
+diff --git a/src/vs/workbench/contrib/issue/browser/issueReporterOverlay.ts b/src/vs/workbench/contrib/issue/browser/issueReporterOverlay.ts
+index 5f4e3996..2a46d5c1 100644
+--- a/src/vs/workbench/contrib/issue/browser/issueReporterOverlay.ts
++++ b/src/vs/workbench/contrib/issue/browser/issueReporterOverlay.ts
+@@ -1015,7 +1015,7 @@ export class IssueReporterOverlay {
+ 
+ 	private getAllSourceOptions(): { label: string; value: IssueSource }[] {
+ 		return [
+-			{ label: product.nameLong || localize('vscode', "Visual Studio Code"), value: IssueSource.VSCode },
++			{ label: product.nameLong || localize('vscode', "!!APP_NAME!!"), value: IssueSource.VSCode },
+ 			{ label: localize('agentsWindow', "Agents Window"), value: IssueSource.AgentsWindow },
+ 			{ label: localize('extensionSource', "A VS Code extension"), value: IssueSource.Extension },
+ 			{ label: localize('marketplace', "Extensions Marketplace"), value: IssueSource.Marketplace },
+@@ -1300,7 +1300,7 @@ export class IssueReporterOverlay {
+ 	private getIssueSourceLabel(): string {
+ 		switch (this.selectedIssueSource) {
+ 			case IssueSource.VSCode:
+-				return product.nameLong || localize('vscode', "Visual Studio Code");
++				return product.nameLong || localize('vscode', "!!APP_NAME!!");
+ 			case IssueSource.AgentsWindow:
+ 				return localize('agentsWindow', "Agents Window");
+ 			case IssueSource.Extension:
+diff --git a/src/vs/workbench/contrib/notebook/browser/contrib/clipboard/notebookClipboard.ts b/src/vs/workbench/contrib/notebook/browser/contrib/clipboard/notebookClipboard.ts
+index 0e3271d7..1a5390b5 100644
+--- a/src/vs/workbench/contrib/notebook/browser/contrib/clipboard/notebookClipboard.ts
++++ b/src/vs/workbench/contrib/notebook/browser/contrib/clipboard/notebookClipboard.ts
+@@ -105,8 +105,8 @@ CopyAction?.addImplementation(PRIORITY, 'notebook-webview', accessor => {
+ 	return withWebview(accessor, webview => webview.copy());
+ });
+ 
+-PasteAction?.addImplementation(PRIORITY, 'notebook-webview', accessor => {
+-	return withWebview(accessor, webview => webview.paste());
++PasteAction?.addImplementation(PRIORITY, 'notebook-webview', accessor => {        // HandCode: pasting is not allowed.
++        return false;
+ });
+ 
+ CutAction?.addImplementation(PRIORITY, 'notebook-webview', accessor => {
+diff --git a/src/vs/workbench/contrib/notebook/browser/contrib/multicursor/notebookMulticursor.ts b/src/vs/workbench/contrib/notebook/browser/contrib/multicursor/notebookMulticursor.ts
+index 30f2d13a..2fcb7bd9 100644
+--- a/src/vs/workbench/contrib/notebook/browser/contrib/multicursor/notebookMulticursor.ts
++++ b/src/vs/workbench/contrib/notebook/browser/contrib/multicursor/notebookMulticursor.ts
+@@ -11,7 +11,7 @@ import { ResourceMap } from '../../../../../../base/common/map.js';
+ import { URI } from '../../../../../../base/common/uri.js';
+ import { EditorConfiguration } from '../../../../../../editor/browser/config/editorConfiguration.js';
+ import { CoreEditingCommands } from '../../../../../../editor/browser/coreCommands.js';
+-import { ICodeEditor, PastePayload } from '../../../../../../editor/browser/editorBrowser.js';
++import { ICodeEditor } from '../../../../../../editor/browser/editorBrowser.js';
+ import { RedoCommand, UndoCommand } from '../../../../../../editor/browser/editorExtensions.js';
+ import { CodeEditorWidget } from '../../../../../../editor/browser/widget/codeEditor/codeEditorWidget.js';
+ import { IEditorConfiguration } from '../../../../../../editor/common/config/editorConfiguration.js';
+@@ -387,10 +387,8 @@ export class NotebookMultiCursorController extends Disposable implements INotebo
+ 				controller.compositionType(eventsCollector, args.text || '', args.replacePrevCharCnt || 0, args.replaceNextCharCnt || 0, args.positionDelta || 0, e.source);
+ 				break;
+ 			}
+-			case Handler.Paste: {
+-				const args = <Partial<PastePayload>>e.payload;
+-				controller.paste(eventsCollector, args.text || '', args.pasteOnNewLine || false, args.multicursorText || null, e.source, args.isBlock || false);
+-				break;
++			case Handler.Paste: {                                // HandCode: pasting is not allowed.
++                                break;
+ 			}
+ 			case Handler.Cut:
+ 				controller.cut(eventsCollector, e.source);
+diff --git a/src/vs/workbench/contrib/sessions/browser/parts/sessionRemoteConnection.ts b/src/vs/workbench/contrib/sessions/browser/parts/sessionRemoteConnection.ts
+index 8e59b003..cbe1eba4 100644
+--- a/src/vs/workbench/contrib/sessions/browser/parts/sessionRemoteConnection.ts
++++ b/src/vs/workbench/contrib/sessions/browser/parts/sessionRemoteConnection.ts
+@@ -324,7 +324,7 @@ export class SessionRemoteConnection extends Disposable {
+ 			reconnecting: localize('sessionRemoteHost.reconnecting', "Reconnecting to {0}...", hostLabel),
+ 			reconnectingIn: seconds => localize('sessionRemoteHost.reconnectingIn', "Reconnecting to {0} in {1}s", hostLabel, seconds),
+ 			incompatibleTitle: localize('sessionRemoteHost.incompatibleTitle', "Cannot Connect to {0}", hostLabel),
+-			incompatible: localize('sessionRemoteHost.incompatibleDescription', "{0} is incompatible with this version of Visual Studio Code.", hostLabel),
++			incompatible: localize('sessionRemoteHost.incompatibleDescription', "{0} is incompatible with this version of !!APP_NAME!!.", hostLabel),
+ 		};
+ 	}
+ 
+diff --git a/src/vs/workbench/contrib/sessions/providers/remoteAgentHost/browser/cloudSandboxAgentHostContribution.ts b/src/vs/workbench/contrib/sessions/providers/remoteAgentHost/browser/cloudSandboxAgentHostContribution.ts
+index 78329200..5a9690f7 100644
+--- a/src/vs/workbench/contrib/sessions/providers/remoteAgentHost/browser/cloudSandboxAgentHostContribution.ts
++++ b/src/vs/workbench/contrib/sessions/providers/remoteAgentHost/browser/cloudSandboxAgentHostContribution.ts
+@@ -57,7 +57,7 @@ const CLOUD_SANDBOX_CONNECTION_LABELS: IAgentHostConnectionLabels = {
+ 	reconnecting: localize('cloudSandbox.reconnecting', "Reconnecting..."),
+ 	reconnectingIn: seconds => localize('cloudSandbox.reconnectingIn', "Reconnecting in {0}s", seconds),
+ 	incompatibleTitle: localize('cloudSandbox.incompatibleTitle', "Cannot Connect to the Environment"),
+-	incompatible: localize('cloudSandbox.incompatible', "This environment is incompatible with this version of Visual Studio Code."),
++	incompatible: localize('cloudSandbox.incompatible', "This environment is incompatible with this version of !!APP_NAME!!."),
+ };
+ 
+ export interface ICloudSandboxProvisionedSession extends ICloudSandboxCreatedSession {
+diff --git a/src/vs/workbench/contrib/welcomeGettingStarted/browser/gettingStarted.contribution.ts b/src/vs/workbench/contrib/welcomeGettingStarted/browser/gettingStarted.contribution.ts
+index ca1f6061..a07691ae 100644
+--- a/src/vs/workbench/contrib/welcomeGettingStarted/browser/gettingStarted.contribution.ts
++++ b/src/vs/workbench/contrib/welcomeGettingStarted/browser/gettingStarted.contribution.ts
+@@ -47,7 +47,7 @@ registerAction2(class extends Action2 {
+ 				order: 1,
+ 			},
+ 			metadata: {
+-				description: localize2('minWelcomeDescription', 'Opens a Walkthrough to help you get started in VS Code.')
++				description: localize2('minWelcomeDescription', 'Opens a Walkthrough to help you get started in HandCode.')
+ 			}
+ 		});
+ 	}
+@@ -301,7 +301,7 @@ configurationRegistry.registerConfiguration({
+ 			'enum': ['none', 'welcomePage', 'readme', 'newUntitledFile', 'welcomePageInEmptyWorkbench', 'terminal'],
+ 			'enumDescriptions': [
+ 				localize({ comment: ['This is the description for a setting. Values surrounded by single quotes are not to be translated.'], key: 'workbench.startupEditor.none' }, "Start without an editor."),
+-				localize({ comment: ['This is the description for a setting. Values surrounded by single quotes are not to be translated.'], key: 'workbench.startupEditor.welcomePage' }, "Open the Welcome page, with content to aid in getting started with VS Code and extensions."),
++				localize({ comment: ['This is the description for a setting. Values surrounded by single quotes are not to be translated.'], key: 'workbench.startupEditor.welcomePage' }, "Open the Welcome page, with content to aid in getting started with HandCode."),
+ 				localize({ comment: ['This is the description for a setting. Values surrounded by single quotes are not to be translated.'], key: 'workbench.startupEditor.readme' }, "Open the README when opening a folder that contains one, fallback to 'welcomePage' otherwise. Note: This is only observed as a global configuration, it will be ignored if set in a workspace or folder configuration."),
+ 				localize({ comment: ['This is the description for a setting. Values surrounded by single quotes are not to be translated.'], key: 'workbench.startupEditor.newUntitledFile' }, "Open a new untitled text file (only applies when opening an empty window)."),
+ 				localize({ comment: ['This is the description for a setting. Values surrounded by single quotes are not to be translated.'], key: 'workbench.startupEditor.welcomePageInEmptyWorkbench' }, "Open the Welcome page when opening an empty workbench."),
+diff --git a/src/vs/workbench/contrib/welcomeGettingStarted/browser/gettingStarted.ts b/src/vs/workbench/contrib/welcomeGettingStarted/browser/gettingStarted.ts
+index 45ba9463..8565c7d5 100644
+--- a/src/vs/workbench/contrib/welcomeGettingStarted/browser/gettingStarted.ts
++++ b/src/vs/workbench/contrib/welcomeGettingStarted/browser/gettingStarted.ts
+@@ -36,8 +36,6 @@ import { IAccessibilityService } from '../../../../platform/accessibility/common
+ import { ICommandService } from '../../../../platform/commands/common/commands.js';
+ import { ConfigurationTarget, IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+ import { ContextKeyExpr, ContextKeyExpression, IContextKeyService, RawContextKey } from '../../../../platform/contextkey/common/contextkey.js';
+-import { IContextMenuService } from '../../../../platform/contextview/browser/contextView.js';
+-import { IDefaultAccountService } from '../../../../platform/defaultAccount/common/defaultAccount.js';
+ import { IFileService } from '../../../../platform/files/common/files.js';
+ import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
+ import { IKeybindingService } from '../../../../platform/keybinding/common/keybinding.js';
+@@ -72,13 +70,10 @@ import { IExtensionService } from '../../../services/extensions/common/extension
+ import { IHostService } from '../../../services/host/browser/host.js';
+ import { IWorkbenchThemeService } from '../../../services/themes/common/workbenchThemeService.js';
+ import { GettingStartedIndexList } from './gettingStartedList.js';
+-import { createAgentsBanner } from '../../chat/browser/agentSessions/agentSessionsBanner.js';
+ import { AgentsWindowGraphic, AgentsWindowGraphicDesign } from '../../chat/browser/agentSessions/agentsWindowGraphic.js';
+-import { WelcomeSignInCard } from '../../chat/browser/agentSessions/welcomeSignInCard.js';
+ import { AgentsWindowGraphicVariant, getWelcomePageCardSurface, WelcomeSignInStyle } from '../../chat/common/constants.js';
+ import { GettingStartedFocusOutline } from './gettingStartedFocusOutline.js';
+ import { ISizeService } from '../../../../platform/theme/common/sizeService.js';
+-import { IChatEntitlementService } from '../../../services/chat/common/chatEntitlementService.js';
+ import { AccessibilityVerbositySettingId } from '../../accessibility/browser/accessibilityConfiguration.js';
+ import { AccessibleViewAction } from '../../accessibility/browser/accessibleViewActions.js';
+ import { KeybindingLabel } from '../../../../base/browser/ui/keybindingLabel/keybindingLabel.js';
+@@ -217,9 +212,6 @@ export class GettingStartedPage extends EditorPane {
+ 		@IWorkspaceContextService private readonly workspaceContextService: IWorkspaceContextService,
+ 		@IAccessibilityService private readonly accessibilityService: IAccessibilityService,
+ 		@IMarkdownRendererService private readonly markdownRendererService: IMarkdownRendererService,
+-		@IChatEntitlementService private readonly chatEntitlementService: IChatEntitlementService,
+-		@IDefaultAccountService private readonly defaultAccountService: IDefaultAccountService,
+-		@IContextMenuService private readonly contextMenuService: IContextMenuService,
+ 		@ISizeService sizeService: ISizeService,
+ 	) {
+ 
+@@ -962,34 +954,11 @@ export class GettingStartedPage extends EditorPane {
+ 
+ 		const footerChildren: HTMLElement[] = [];
+ 		const agentsWindowGraphic = this.categoriesSlideDisposables.add(this.instantiationService.createInstance(AgentsWindowGraphic));
+-		const signInCard = this.categoriesSlideDisposables.add(this.instantiationService.createInstance(WelcomeSignInCard));
+-		const agentsBanner = createAgentsBanner(
+-			{
+-				cssClass: 'getting-started-category.agents-banner',
+-				graphic: {
+-					element: agentsWindowGraphic.element,
+-					design: agentsWindowGraphic.design,
+-					shownDesign: agentsWindowGraphic.shownDesign,
+-					signedIn: agentsWindowGraphic.signedIn,
+-					isExposed: this.categoriesSlideShown,
+-					bannerCopyResolved: agentsWindowGraphic.bannerCopyResolved,
+-					hide: () => agentsWindowGraphic.hide(),
+-				},
+-				signInCard: {
+-					element: signInCard.element,
+-					style: signInCard.style,
+-					hidden: signInCard.hidden,
+-					isExposed: this.categoriesSlideShown,
+-					hide: () => signInCard.hide(),
+-				},
+-			},
+-			this.commandService,
+-			this.telemetryService,
+-			this.configurationService,
+-			this.chatEntitlementService,
+-			this.defaultAccountService,
+-			this.contextMenuService,
+-		);
++		// HandCode: the banner invites the student to sign in to GitHub for
++		// the Copilot Agents window. HandCode has no agents and no accounts,
++		// so an empty element takes its place and the layout code around it
++		// keeps working.
++		const agentsBanner = { element: $('.hidden'), visible: { read: () => false }, disposables: { dispose() { } } } as any;
+ 		this.categoriesSlideDisposables.add(agentsBanner.disposables);
+ 		footerChildren.push(agentsBanner.element);
+ 		footerChildren.push($('p.showOnStartup', {},
+diff --git a/src/vs/workbench/contrib/welcomeGettingStarted/browser/gettingStartedExtensionPoint.ts b/src/vs/workbench/contrib/welcomeGettingStarted/browser/gettingStartedExtensionPoint.ts
+index 297598ef..e32a62f4 100644
+--- a/src/vs/workbench/contrib/welcomeGettingStarted/browser/gettingStartedExtensionPoint.ts
++++ b/src/vs/workbench/contrib/welcomeGettingStarted/browser/gettingStartedExtensionPoint.ts
+@@ -159,7 +159,7 @@ export const walkthroughsExtensionPoint = ExtensionsRegistry.registerExtensionPo
+ 									defaultSnippets: [
+ 										{
+ 											label: 'onCommand',
+-											description: localize('walkthroughs.steps.completionEvents.onCommand', 'Check off step when a given command is executed anywhere in VS Code.'),
++											description: localize('walkthroughs.steps.completionEvents.onCommand', 'Check off step when a given command is executed anywhere in HandCode.'),
+ 											body: 'onCommand:${1:commandId}'
+ 										},
+ 										{
+diff --git a/src/vs/workbench/contrib/welcomeGettingStarted/common/gettingStartedContent.ts b/src/vs/workbench/contrib/welcomeGettingStarted/common/gettingStartedContent.ts
+index 7a870e40..93ae7efe 100644
+--- a/src/vs/workbench/contrib/welcomeGettingStarted/common/gettingStartedContent.ts
++++ b/src/vs/workbench/contrib/welcomeGettingStarted/common/gettingStartedContent.ts
+@@ -241,12 +241,12 @@ function createCopilotSetupStep(id: string, button: string, when: string, includ
+ export const walkthroughs: GettingStartedWalkthroughContent = [
+ 	{
+ 		id: 'Setup',
+-		title: localize('gettingStarted.setup.title', "Get started with VS Code"),
++		title: localize('gettingStarted.setup.title', "Get started with HandCode"),
+ 		description: localize('gettingStarted.setup.description', "Customize your editor, learn the basics, and start coding"),
+ 		isFeatured: true,
+ 		icon: setupIcon,
+ 		when: '!isWeb',
+-		walkthroughPageTitle: localize('gettingStarted.setup.walkthroughPageTitle', 'Setup VS Code'),
++		walkthroughPageTitle: localize('gettingStarted.setup.walkthroughPageTitle', 'Setup HandCode'),
+ 		next: 'Beginner',
+ 		content: {
+ 			type: 'steps',
+@@ -309,7 +309,7 @@ export const walkthroughs: GettingStartedWalkthroughContent = [
+ 				{
+ 					id: 'extensionsWebWeb',
+ 					title: localize('gettingStarted.extensions.title', "Code with extensions"),
+-					description: localize('gettingStarted.extensionsWeb.description.interpolated', "Extensions are VS Code's power-ups. A growing number are becoming available in the web.\n{0}", Button(localize('browsePopularWeb', "Browse Popular Web Extensions"), 'command:workbench.extensions.action.showPopularExtensions')),
++					description: localize('gettingStarted.extensionsWeb.description.interpolated', "Extensions are HandCode's power-ups. A growing number are becoming available in the web.\n{0}", Button(localize('browsePopularWeb', "Browse Popular Web Extensions"), 'command:workbench.extensions.action.showPopularExtensions')),
+ 					when: 'workspacePlatform == \'webworker\'',
+ 					media: {
+ 						type: 'svg', altText: 'VS Code extension marketplace with featured language extensions', path: 'extensions-web.svg'
+@@ -337,13 +337,13 @@ export const walkthroughs: GettingStartedWalkthroughContent = [
+ 				{
+ 					id: 'commandPaletteTaskWeb',
+ 					title: localize('gettingStarted.commandPalette.title', "Unlock productivity with the Command Palette "),
+-					description: localize('gettingStarted.commandPalette.description.interpolated', "Run commands without reaching for your mouse to accomplish any task in VS Code.\n{0}", Button(localize('commandPalette', "Open Command Palette"), 'command:workbench.action.showCommands')),
++					description: localize('gettingStarted.commandPalette.description.interpolated', "Run commands without reaching for your mouse to accomplish any task in HandCode.\n{0}", Button(localize('commandPalette', "Open Command Palette"), 'command:workbench.action.showCommands')),
+ 					media: { type: 'svg', altText: 'Command Palette overlay for searching and executing commands.', path: 'commandPalette.svg' },
+ 				},
+ 				{
+ 					id: 'pickAFolderTask-WebWeb',
+ 					title: localize('gettingStarted.setup.OpenFolder.title', "Open up your code"),
+-					description: localize('gettingStarted.setup.OpenFolderWeb.description.interpolated', "You're all set to start coding. You can open a local project or a remote repository to get your files into VS Code.\n{0}\n{1}", Button(localize('openFolder', "Open Folder"), 'command:workbench.action.addRootFolder'), Button(localize('openRepository', "Open Repository"), 'command:remoteHub.openRepository')),
++					description: localize('gettingStarted.setup.OpenFolderWeb.description.interpolated', "You're all set to start coding. You can open a local project or a remote repository to get your files into HandCode.\n{0}\n{1}", Button(localize('openFolder', "Open Folder"), 'command:workbench.action.addRootFolder'), Button(localize('openRepository', "Open Repository"), 'command:remoteHub.openRepository')),
+ 					when: 'workspaceFolderCount == 0',
+ 					media: {
+ 						type: 'svg', altText: 'Explorer view showing buttons for opening folder and cloning repository.', path: 'openFolder.svg'
+@@ -364,12 +364,12 @@ export const walkthroughs: GettingStartedWalkthroughContent = [
+ 	{
+ 		id: 'SetupAccessibility',
+ 		title: localize('gettingStarted.setupAccessibility.title', "Get Started with Accessibility Features"),
+-		description: localize('gettingStarted.setupAccessibility.description', "Learn the tools and shortcuts that make VS Code accessible. Note that some actions are not actionable from within the context of the walkthrough."),
++		description: localize('gettingStarted.setupAccessibility.description', "Learn the tools and shortcuts that make HandCode accessible. Note that some actions are not actionable from within the context of the walkthrough."),
+ 		isFeatured: true,
+ 		icon: setupIcon,
+ 		when: CONTEXT_ACCESSIBILITY_MODE_ENABLED.key,
+ 		next: 'Setup',
+-		walkthroughPageTitle: localize('gettingStarted.setupAccessibility.walkthroughPageTitle', 'Setup VS Code Accessibility'),
++		walkthroughPageTitle: localize('gettingStarted.setupAccessibility.walkthroughPageTitle', 'Setup HandCode Accessibility'),
+ 		content: {
+ 			type: 'steps',
+ 			steps: [
+@@ -400,7 +400,7 @@ export const walkthroughs: GettingStartedWalkthroughContent = [
+ 				{
+ 					id: 'commandPaletteTaskAccessibility',
+ 					title: localize('gettingStarted.commandPaletteAccessibility.title', "Unlock productivity with the Command Palette "),
+-					description: localize('gettingStarted.commandPaletteAccessibility.description.interpolated', "Run commands without reaching for your mouse to accomplish any task in VS Code.\n{0}", Button(localize('commandPalette', "Open Command Palette"), 'command:workbench.action.showCommands')),
++					description: localize('gettingStarted.commandPaletteAccessibility.description.interpolated', "Run commands without reaching for your mouse to accomplish any task in HandCode.\n{0}", Button(localize('commandPalette', "Open Command Palette"), 'command:workbench.action.showCommands')),
+ 					media: { type: 'markdown', path: 'empty' },
+ 				},
+ 				{
+@@ -480,7 +480,7 @@ export const walkthroughs: GettingStartedWalkthroughContent = [
+ 				{
+ 					id: 'settingsAndSync',
+ 					title: localize('gettingStarted.settings.title', "Tune your settings"),
+-					description: localize('gettingStarted.settingsAndSync.description.interpolated', "Customize every aspect of VS Code and [sync](command:workbench.userDataSync.actions.turnOn) customizations across devices.\n{0}", Button(localize('tweakSettings', "Open Settings"), 'command:toSide:workbench.action.openSettings')),
++					description: localize('gettingStarted.settingsAndSync.description.interpolated', "Customize every aspect of HandCode and [sync](command:workbench.userDataSync.actions.turnOn) customizations across devices.\n{0}", Button(localize('tweakSettings', "Open Settings"), 'command:toSide:workbench.action.openSettings')),
+ 					when: 'workspacePlatform != \'webworker\' && syncStatus != uninitialized',
+ 					completionEvents: ['onEvent:sync-enabled'],
+ 					media: {
+@@ -490,7 +490,7 @@ export const walkthroughs: GettingStartedWalkthroughContent = [
+ 				{
+ 					id: 'extensions',
+ 					title: localize('gettingStarted.extensions.title', "Code with extensions"),
+-					description: localize('gettingStarted.extensions.description.interpolated', "Extensions are VS Code's power-ups. They range from handy productivity hacks, expanding out-of-the-box features, to adding completely new capabilities.\n{0}", Button(localize('browsePopular', "Browse Popular Extensions"), 'command:workbench.extensions.action.showPopularExtensions')),
++					description: localize('gettingStarted.extensions.description.interpolated', "Extensions are HandCode's power-ups. They range from handy productivity hacks, expanding out-of-the-box features, to adding completely new capabilities.\n{0}", Button(localize('browsePopular', "Browse Popular Extensions"), 'command:workbench.extensions.action.showPopularExtensions')),
+ 					when: 'workspacePlatform != \'webworker\'',
+ 					media: {
+ 						type: 'svg', altText: 'VS Code extension marketplace with featured language extensions', path: 'extensions.svg'
+diff --git a/src/vs/workbench/contrib/welcomeOnboarding/browser/onboardingVariationA.ts b/src/vs/workbench/contrib/welcomeOnboarding/browser/onboardingVariationA.ts
+index db39420d..78d19b07 100644
+--- a/src/vs/workbench/contrib/welcomeOnboarding/browser/onboardingVariationA.ts
++++ b/src/vs/workbench/contrib/welcomeOnboarding/browser/onboardingVariationA.ts
+@@ -188,7 +188,7 @@ export class OnboardingVariationA extends Disposable implements IOnboardingServi
+ 		this.overlay = append(container, $('.onboarding-a-overlay'));
+ 		this.overlay.setAttribute('role', 'dialog');
+ 		this.overlay.setAttribute('aria-modal', 'true');
+-		this.overlay.setAttribute('aria-label', localize('onboarding.a.aria', "Welcome to Visual Studio Code"));
++		this.overlay.setAttribute('aria-label', localize('onboarding.a.aria', "Welcome to !!APP_NAME!!"));
+ 
+ 		// Card
+ 		this.card = append(this.overlay, $('.onboarding-a-card'));
+diff --git a/src/vs/workbench/contrib/welcomeOnboarding/browser/welcomeOnboarding.contribution.ts b/src/vs/workbench/contrib/welcomeOnboarding/browser/welcomeOnboarding.contribution.ts
+index d725507e..ea14cf27 100644
+--- a/src/vs/workbench/contrib/welcomeOnboarding/browser/welcomeOnboarding.contribution.ts
++++ b/src/vs/workbench/contrib/welcomeOnboarding/browser/welcomeOnboarding.contribution.ts
+@@ -6,15 +6,24 @@
+ // Load styles for the remaining onboarding variant.
+ import './media/variationA.css';
+ 
+-import { localize2 } from '../../../../nls.js';
++import { localize2 } from '../../../../nls.js';import { Event } from '../../../../base/common/event.js';
+ import { Categories } from '../../../../platform/action/common/actionCommonCategories.js';
+ import { Action2, registerAction2 } from '../../../../platform/actions/common/actions.js';
+ import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
+ import { ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
+ import { IOnboardingService } from '../common/onboardingService.js';
+-import { OnboardingVariationA } from './onboardingVariationA.js';
+ 
+-registerSingleton(IOnboardingService, OnboardingVariationA, InstantiationType.Delayed);
++
++// HandCode: the onboarding wizard is a Copilot sign-in flow and needs a chat
++// agent, so it is replaced by a no-op. `startupPage.ts` injects the service in
++// its constructor, so the registration itself has to stay.
++class HandCodeNoOnboardingService implements IOnboardingService {
++	declare readonly _serviceBrand: undefined;
++	readonly onDidDismiss = Event.None;
++	show(): void { }
++}
++
++registerSingleton(IOnboardingService, HandCodeNoOnboardingService, InstantiationType.Delayed);
+ 
+ registerAction2(class extends Action2 {
+ 	constructor() {
+diff --git a/src/vs/workbench/contrib/welcomeWalkthrough/browser/editor/vs_code_editor_walkthrough.ts b/src/vs/workbench/contrib/welcomeWalkthrough/browser/editor/vs_code_editor_walkthrough.ts
+index bdd30bf2..10afd7c1 100644
+--- a/src/vs/workbench/contrib/welcomeWalkthrough/browser/editor/vs_code_editor_walkthrough.ts
++++ b/src/vs/workbench/contrib/welcomeWalkthrough/browser/editor/vs_code_editor_walkthrough.ts
+@@ -44,7 +44,7 @@ That is the tip of the iceberg for multi-cursor editing. Have a look at the sele
+ 
+ ### IntelliSense
+ 
+-Visual Studio Code comes with the powerful IntelliSense for JavaScript and TypeScript pre-installed. In the below example, position the text cursor right after the dot and press kb(editor.action.triggerSuggest) to invoke IntelliSense.  Notice how the suggestions come from the Canvas API.
++!!APP_NAME!! comes with the powerful IntelliSense for JavaScript and TypeScript pre-installed. In the below example, position the text cursor right after the dot and press kb(editor.action.triggerSuggest) to invoke IntelliSense.  Notice how the suggestions come from the Canvas API.
+ 
+ |||js
+ const canvas = document.querySelector('canvas');
+@@ -181,10 +181,10 @@ easy = 42;
+ 
+ 
+ ## Thanks!
+-Well if you have got this far then you will have touched on some of the editing features in Visual Studio Code.  But don't stop now :)  We have lots of additional [documentation](https://code.visualstudio.com/docs), [introductory videos](https://code.visualstudio.com/docs/getstarted/introvideos) and [tips and tricks](https://go.microsoft.com/fwlink/?linkid=852118) for the product that will help you learn how to use it.  And while you are here, here are a few additional things you can try:
++Well if you have got this far then you will have touched on some of the editing features in !!APP_NAME!!.  But don't stop now :)  We have lots of additional [documentation](https://code.visualstudio.com/docs), [introductory videos](https://code.visualstudio.com/docs/getstarted/introvideos) and [tips and tricks](https://go.microsoft.com/fwlink/?linkid=852118) for the product that will help you learn how to use it.  And while you are here, here are a few additional things you can try:
+ - Open the Integrated Terminal by pressing kb(workbench.action.terminal.toggleTerminal), then see what's possible by [reviewing the terminal documentation](https://code.visualstudio.com/docs/editor/integrated-terminal)
+ - Work with version control by pressing kb(workbench.view.scm). Understand how to stage, commit, change branches, and view diffs and more by reviewing the [version control documentation](https://code.visualstudio.com/docs/editor/versioncontrol)
+-- Browse thousands of extensions in our integrated gallery by pressing kb(workbench.view.extensions). The [documentation](https://code.visualstudio.com/docs/editor/extension-gallery) will show you how to see the most popular extensions, disable installed ones and more.
++- Browse thousands of extensions in our integrated gallery by pressing kb\(workbench\.view\.extensions\). The built-in C/C++, Java and Python runners are configured for you, so you can run a program without leaving the editor.
+ 
+ That's all for now,
+ 
+diff --git a/src/vs/workbench/services/accounts/browser/defaultAccount.ts b/src/vs/workbench/services/accounts/browser/defaultAccount.ts
+index 3f02d496..18b4cdee 100644
+--- a/src/vs/workbench/services/accounts/browser/defaultAccount.ts
++++ b/src/vs/workbench/services/accounts/browser/defaultAccount.ts
+@@ -97,28 +97,34 @@ interface IMcpRegistryResponse {
+ }
+ 
+ function toDefaultAccountConfig(defaultChatAgent: IDefaultChatAgent): IDefaultAccountConfig {
+-	return {
+-		preferredExtensions: [
+-			defaultChatAgent.chatExtensionId,
+-			defaultChatAgent.extensionId,
+-		],
+-		authenticationProvider: {
+-			default: {
+-				id: defaultChatAgent.provider.default.id,
+-				name: defaultChatAgent.provider.default.name,
+-			},
+-			enterprise: {
+-				id: defaultChatAgent.provider.enterprise.id,
+-				name: defaultChatAgent.provider.enterprise.name,
+-			},
+-			enterpriseProviderConfig: `${defaultChatAgent.completionsAdvancedSetting}.authProvider`,
+-			scopes: defaultChatAgent.providerScopes,
+-		},
+-		entitlementUrl: defaultChatAgent.entitlementUrl,
+-		tokenEntitlementUrl: defaultChatAgent.tokenEntitlementUrl,
+-		mcpRegistryDataUrl: defaultChatAgent.mcpRegistryDataUrl,
+-		managedSettingsUrl: defaultChatAgent.managedSettingsUrl,
+-	};
++        // HandCode: there are no accounts and no chat, so the product has no
++        // `defaultChatAgent` entry. Upstream dereferenced it without a guard,
++        // which threw while the workbench created its services and left the
++        // window blank. The fallbacks below are inert: nothing signs anybody in.
++        const agent = defaultChatAgent ?? ({} as IDefaultChatAgent);
++
++        return {
++                preferredExtensions: [
++                        agent.chatExtensionId,
++                        agent.extensionId,
++                ].filter(id => !!id),
++                authenticationProvider: {
++                        default: {
++                                id: agent.provider?.default?.id ?? '',
++                                name: agent.provider?.default?.name ?? '',
++                        },
++                        enterprise: {
++                                id: agent.provider?.enterprise?.id ?? '',
++                                name: agent.provider?.enterprise?.name ?? '',
++                        },
++                        enterpriseProviderConfig: `${agent.completionsAdvancedSetting}.authProvider`,
++                        scopes: agent.providerScopes ?? [],
++                },
++                entitlementUrl: agent.entitlementUrl ?? '',
++                tokenEntitlementUrl: "[REDACTED]",
++                mcpRegistryDataUrl: agent.mcpRegistryDataUrl ?? '',
++                managedSettingsUrl: agent.managedSettingsUrl ?? '',
++        };
+ }
+ 
+ export class DefaultAccountService extends Disposable implements IDefaultAccountService {
+diff --git a/src/vs/workbench/services/assignment/common/assignmentService.ts b/src/vs/workbench/services/assignment/common/assignmentService.ts
+index f6ddd1b8..995b630f 100644
+--- a/src/vs/workbench/services/assignment/common/assignmentService.ts
++++ b/src/vs/workbench/services/assignment/common/assignmentService.ts
+@@ -55,10 +55,9 @@ export const IWorkbenchAssignmentService = createDecorator<IWorkbenchAssignmentS
+  * bare lookup misses. This is an interim workaround until tas-client strips the scope itself.
+  */
+ const ASSIGNMENTS_SCOPE_PREFIX = '/vscode/';
+-const SIGNED_OUT_ASSIGNMENTS_ENDPOINTS = [
+-	'https://exp.enterprise.githubcopilot.com/api/v1/assignments',
+-	'https://exp.business.githubcopilot.com/api/v1/assignments',
+-	'https://exp.individual.githubcopilot.com/api/v1/assignments',
++const SIGNED_OUT_ASSIGNMENTS_ENDPOINTS: string[] = [
++	// HandCode: the experimentation service is disabled, so there is no
++	// endpoint to query and no outgoing request to make.
+ ];
+ const SIGNED_OUT_ASSIGNMENTS_TIMEOUT = 5_000;
+ const SIGNED_OUT_ASSIGNMENTS_STAGGER = 1_000;
+@@ -403,25 +402,9 @@ export class WorkbenchAssignmentService extends Disposable implements IAssignmen
+ 
+ 	/** Signed-out requests discover a reachable endpoint; signed-in routing remains account-specific. */
+ 	private getAssignmentsEndpoint(): string | undefined {
+-		const account = this.defaultAccountService.currentDefaultAccount;
+-		// A known account can be routed before initialization completes; null is ambiguous until then.
+-		if (!this.accountInitialized && !account) {
+-			return undefined;
+-		}
+-		if (!account) {
+-			return SIGNED_OUT_ASSIGNMENTS_ENDPOINTS[0];
+-		}
+-		let exp = account?.entitlementsData?.endpoints?.exp;
+-		if (!exp) {
+-			const plan = account?.entitlementsData?.copilot_plan;
+-			const isIndividual = plan === 'free' || plan === 'individual' || plan?.startsWith('individual_');
+-			if (this.defaultAccountService.getDefaultAccountAuthenticationProvider().enterprise || account?.enterprise || (account && !isIndividual)) {
+-				return undefined;
+-			}
+-			exp = 'https://exp.individual.githubcopilot.com';
+-		}
+-		return `${exp.replace(/\/+$/, '')}/api/v1/assignments`;
+-	}
++                // HandCode: experimentation is disabled, so no assignments are fetched.
++                return undefined;
++}
+ 
+ 	private logMissingAssignmentsEndpoint(): void {
+ 		this.logService.warn('WorkbenchAssignmentService: Waiting for an account-provided TAS endpoint from account updates.');
+diff --git a/src/vs/workbench/services/views/browser/viewsService.ts b/src/vs/workbench/services/views/browser/viewsService.ts
+index 968bd6aa..6d1a5889 100644
+--- a/src/vs/workbench/services/views/browser/viewsService.ts
++++ b/src/vs/workbench/services/views/browser/viewsService.ts
+@@ -354,7 +354,11 @@ export class ViewsService extends Disposable implements IViewsService {
+ 
+ 	private getActiveViewPaneContainer(viewContainer: ViewContainer): IViewPaneContainer | null {
+ 		const location = this.viewDescriptorService.getViewContainerLocation(viewContainer);
+-		if (location === null) {
++		if (location == null /* HandCode: a container that was never registered has no
++		   location, and the lookup resolves it to `undefined` rather
++		   than `null`. The guard only checked for `null`, so the
++		   lookup continued and asserted, which aborted the activity
++		   bar. The loose comparison covers the `undefined` too. */) {
+ 			return null;
+ 		}
+ 

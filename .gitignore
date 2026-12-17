@@ -1,0 +1,35 @@
+# Upstream checkout (cloned by scripts/clone-upstream.sh, lives outside the repo)
+/../vscode/
+/../tools/
+
+# Build outputs
+/out/
+/dist/
+*.tsbuildinfo
+
+# Node
+node_modules/
+
+# Graphify output
+/graphify-out/
+
+# Local agent tooling (installed by `npx skills add`; not part of the product)
+/.claude/
+/.agents/
+/skills-lock.json
+
+# Editor / OS noise
+.DS_Store
+Thumbs.db
+*.swp
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Local verification screenshots (only the current one is kept in the repo)
+/hc-*.png
+!/hc-ui-final3.png
+
+# Toolchain bundles are build outputs, not sources.
+toolchains/dist/

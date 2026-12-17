@@ -1,0 +1,15 @@
+{
+	"displayName": "HandCode CPH",
+	"description": "Competitive programming helpers: scaffold a problem, attach a test input and expected output, and check the answer.",
+	"command.newProblem": "New Problem",
+	"command.setInput": "Set Test Input File",
+	"command.setExpected": "Set Expected Output File",
+	"command.run": "Run Test",
+	"command.runAll": "Run All Tests",
+	"command.clearTest": "Clear Test Files",
+	"submenu.cph": "Competitive Programming Helper",
+	"container.title": "HandCode CPH",
+	"view.title": "CPH Judge: Results",
+	"configuration.title": "HandCode CPH",
+	"configuration.runTimeoutSeconds": "How long a CPH program may run before it is stopped."
+}

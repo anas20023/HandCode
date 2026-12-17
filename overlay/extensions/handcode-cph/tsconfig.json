@@ -1,0 +1,15 @@
+{
+	"extends": "../tsconfig.base.json",
+	"compilerOptions": {
+		"rootDir": "../..",
+		"outDir": "./out",
+		"types": [
+			"node"
+		]
+	},
+	"include": [
+		"src/**/*",
+		"../handcode-runners/src/toolchain.ts",
+		"../../src/vscode-dts/vscode.d.ts"
+	]
+}

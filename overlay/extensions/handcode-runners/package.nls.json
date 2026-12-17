@@ -1,0 +1,17 @@
+{
+	"displayName": "HandCode Runners",
+	"description": "Runs C, C++, Java and Python programs. The compilers and interpreters are separate downloadable toolchains.",
+	"command.run.c": "Run C File",
+	"command.run.cpp": "Run C++ File",
+	"command.run.java": "Run Java File",
+	"command.run.python": "Run Python File",
+	"command.run.activeFile": "Run",
+	"command.showToolchainStatus": "Show Toolchain Status",
+	"configuration.title": "HandCode",
+	"configuration.cCompiler": "Path to the C compiler. Leave empty to search PATH and the bundled toolchain folder.",
+	"configuration.cppCompiler": "Path to the C++ compiler. Leave empty to search PATH and the bundled toolchain folder.",
+	"configuration.pythonInterpreter": "Path to the Python interpreter. Leave empty to search PATH and the bundled toolchain folder.",
+	"configuration.javaHome": "Path to the Java home directory. Leave empty to search PATH and the bundled toolchain folder.",
+	"configuration.runTimeoutSeconds": "How long a program may run before it is stopped.",
+	"configuration.terminalProfile": "The shell a program runs in. 'auto' uses bash when HandCode can find it, otherwise the system shell."
+}

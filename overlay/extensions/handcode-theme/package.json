@@ -1,0 +1,51 @@
+{
+	"name": "handcode-theme",
+	"displayName": "%displayName%",
+	"description": "%description%",
+	"version": "1.0.0",
+	"publisher": "handcode",
+	"license": "MIT",
+	"engines": {
+		"vscode": "^1.150.0"
+	},
+	"categories": [
+		"Themes"
+	],
+	"activationEvents": [
+		"onStartupFinished"
+	],
+	"main": "./dist/extension.js",
+	"capabilities": {
+		"virtualWorkspaces": true,
+		"untrustedWorkspaces": {
+			"supported": true
+		}
+	},
+	"scripts": {
+		"compile": "node --experimental-strip-types esbuild.mts"
+	},
+	"devDependencies": {
+		"@types/node": "24.x",
+		"undici-types": "~7.16.0"
+	},
+	"contributes": {
+		"themes": [
+			{
+				"label": "Learn with Sumit",
+				"uiTheme": "vs-dark",
+				"path": "./media/handcode-dark.json"
+			},
+			{
+				"label": "Learn with Sumit Light",
+				"uiTheme": "vs",
+				"path": "./media/handcode-light.json"
+			}
+		],
+		"configurationDefaults": {
+			"editor.fontFamily": "'JetBrains Mono', 'Cascadia Mono', Consolas, 'Courier New', monospace",
+			"terminal.integrated.fontFamily": "'JetBrains Mono', 'Cascadia Mono', Consolas, 'Courier New', monospace",
+			"editor.fontLigatures": true,
+			"workbench.colorTheme": "Learn with Sumit"
+		}
+	}
+}

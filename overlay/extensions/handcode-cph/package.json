@@ -1,0 +1,139 @@
+{
+	"name": "handcode-cph",
+	"displayName": "%displayName%",
+	"description": "%description%",
+	"version": "1.0.0",
+	"publisher": "handcode",
+	"license": "MIT",
+	"engines": {
+		"vscode": "^1.150.0"
+	},
+	"categories": [
+		"Programming Languages",
+		"Testing"
+	],
+	"activationEvents": [
+		"onStartupFinished"
+	],
+	"main": "./dist/extension.js",
+	"capabilities": {
+		"virtualWorkspaces": true,
+		"untrustedWorkspaces": {
+			"supported": true
+		}
+	},
+	"scripts": {
+		"compile": "node --experimental-strip-types esbuild.mts"
+	},
+	"devDependencies": {
+		"@types/node": "24.x",
+		"undici-types": "~7.16.0"
+	},
+	"contributes": {
+		"commands": [
+			{
+				"command": "handcode.cph.newProblem",
+				"title": "%command.newProblem%",
+				"category": "HandCode CPH"
+			},
+			{
+				"command": "handcode.cph.setInput",
+				"title": "%command.setInput%",
+				"category": "HandCode CPH"
+			},
+			{
+				"command": "handcode.cph.setExpected",
+				"title": "%command.setExpected%",
+				"category": "HandCode CPH"
+			},
+			{
+				"command": "handcode.cph.run",
+				"title": "%command.run%",
+				"category": "HandCode CPH"
+			},
+			{
+				"command": "handcode.cph.runAll",
+				"title": "%command.runAll%",
+				"category": "HandCode CPH",
+				"icon": "$(run-all)"
+			},
+			{
+				"command": "handcode.cph.clearTest",
+				"title": "%command.clearTest%",
+				"category": "HandCode CPH"
+			}
+		],
+		"submenus": [
+			{
+				"id": "handcode.cph",
+				"label": "%submenu.cph%"
+			}
+		],
+		"viewsContainers": {
+			"activitybar": [
+				{
+					"id": "handcode-cph",
+					"title": "%container.title%",
+					"icon": "$(beaker)"
+				}
+			]
+		},
+		"views": {
+			"handcode-cph": [
+				{
+					"id": "handcode.cph.view",
+					"name": "%view.title%"
+				}
+			]
+		},
+		"menus": {
+			"view/title": [
+				{
+					"command": "handcode.cph.runAll",
+					"when": "view == handcode.cph.view",
+					"group": "navigation@1"
+				}
+			],
+			"scm/title": [
+				{
+					"submenu": "handcode.cph",
+					"group": "2_main@90",
+					"when": "scmProvider == git"
+				}
+			],
+			"handcode.cph": [
+				{
+					"command": "handcode.cph.newProblem",
+					"group": "1_new@1"
+				},
+				{
+					"command": "handcode.cph.setInput",
+					"group": "2_test@1"
+				},
+				{
+					"command": "handcode.cph.setExpected",
+					"group": "2_test@2"
+				},
+				{
+					"command": "handcode.cph.run",
+					"group": "3_run@1"
+				},
+				{
+					"command": "handcode.cph.clearTest",
+					"group": "4_clear@1"
+				}
+			]
+		},
+		"configuration": {
+			"title": "%configuration.title%",
+			"properties": {
+				"handcode.cph.runTimeoutSeconds": {
+					"type": "number",
+					"default": 10,
+					"minimum": 1,
+					"description": "%configuration.runTimeoutSeconds%"
+				}
+			}
+		}
+	}
+}

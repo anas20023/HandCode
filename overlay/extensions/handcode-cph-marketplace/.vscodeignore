@@ -1,0 +1,7 @@
+.vscode/**
+.github/**
+.agent/**
+**/*.map
+**/tsconfig.json
+**/.eslintrc.json
+**/*.ts

@@ -1,0 +1,10 @@
+.vscode/**
+.github/**
+**/*.map
+**/tsconfig*.json
+**/.eslintrc.json
+**/*.ts
+**/.devcontainer/**
+**/.claude/**
+**/.vscode-test.mjs
+**/.tool-versions
